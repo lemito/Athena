@@ -8,7 +8,6 @@
 #include <userver/server/handlers/tests_control.hpp>
 #include <userver/testsuite/testsuite_support.hpp>
 
-
 #include <userver/utils/daemon_run.hpp>
 
 #include <hello.hpp>
@@ -22,8 +21,7 @@ int main(int argc, char* argv[]) {
             .Append<userver::clients::dns::Component>()
             .Append<userver::server::handlers::TestsControl>()
             .Append<userver::congestion_control::Component>()
-            .Append<link_short::Hello>()
-        ;
+            .Append<link_short::Hello>();
 
     return userver::utils::DaemonMain(argc, argv, component_list);
 }

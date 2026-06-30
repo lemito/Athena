@@ -5,8 +5,9 @@
 
 namespace link_short {
 
-enum class UserType { kFirstTime, kKnown };
+    enum class UserType { kFirstTime,
+                          kKnown };
 
-std::string SayHelloTo(std::string_view name, UserType type);
+    std::string SayHelloTo(std::string_view name, UserType type);
 
-}  // namespace link_short
+} // namespace link_short

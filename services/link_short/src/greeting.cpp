@@ -6,20 +6,20 @@
 
 namespace link_short {
 
-std::string SayHelloTo(std::string_view name, UserType type) {
-    if (name.empty()) {
-        name = "unknown user";
+    std::string SayHelloTo(std::string_view name, UserType type) {
+        if (name.empty()) {
+            name = "unknown user";
+        }
+
+        switch (type) {
+            case UserType::kFirstTime:
+                return fmt::format("Hello, {}!\n", name);
+            case UserType::kKnown:
+                return fmt::format("Hi again, {}!\n", name);
+        }
+
+        UASSERT(false);
+        return "unreachable";
     }
 
-    switch (type) {
-        case UserType::kFirstTime:
-            return fmt::format("Hello, {}!\n", name);
-        case UserType::kKnown:
-            return fmt::format("Hi again, {}!\n", name);
-    }
-
-    UASSERT(false);
-    return "unreachable";
-}
-
-}  // namespace link_short
+} // namespace link_short
