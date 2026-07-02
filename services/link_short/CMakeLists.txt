@@ -10,19 +10,17 @@ find_package(
     QUIET
 )
 if(NOT userver_FOUND)
-    # Tries TRY_DIR first, falls back to downloading userver from GitHub using CPM.
     download_userver(TRY_DIR third_party/userver)
 endif()
 
 userver_setup_environment()
 
-# Common sources
 include_directories(src)
 
 add_library(
     ${PROJECT_NAME}_objs OBJECT
-    src/greeting.cpp #
-    src/hello.cpp #
+    src/greeting.cpp
+    src/hello.cpp
 )
 target_link_libraries(
     ${PROJECT_NAME}_objs
@@ -32,7 +30,7 @@ target_link_libraries(
 
 # The Service
 add_executable(${PROJECT_NAME} src/main.cpp)
-target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_objs)
+target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_objs  userver::ydb)
 
 # Unit Tests
 add_executable(${PROJECT_NAME}_unittest src/greeting_test.cpp)
