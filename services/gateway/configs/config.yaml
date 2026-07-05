@@ -4,7 +4,7 @@ server:
 
 auth:
   jwt_secret_env: "GATEWAY_JWT_SECRET"
-  jwt_algorithm: "RS256"
+  jwt_algorithm: "HS256"
 
 services:
   - name: link_short
