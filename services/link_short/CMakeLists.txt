@@ -1,36 +1,43 @@
 cmake_minimum_required(VERSION 3.12...3.31)
 project(link_short CXX)
 
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
-include(DownloadUserver)
+# list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+# include(DownloadUserver)
 
-find_package(
-    userver
-    COMPONENTS core #
-    QUIET
-)
-if(NOT userver_FOUND)
-    download_userver(TRY_DIR third_party/userver)
-endif()
+# find_package(
+#     userver
+#     COMPONENTS core grpc grpc-reflection ydb
+#     QUIET
+# )
+# if(NOT userver_FOUND)
+#     download_userver(TRY_DIR third_party/userver OPTIONS "USERVER_FEATURE_POSTGRESQL OFF" "USERVER_FEATURE_EASY OFF" "USERVER_FEATURE_GRPC ON" "USERVER_FEATURE_YDB ON" "USERVER_FEATURE_GRPC_REFLECTION ON" "USERVER_BUILD_TESTS ON" "USERVER_FEATURE_UTEST ON")
+# endif()
 
 userver_setup_environment()
 
 include_directories(src)
 
+
 add_library(
     ${PROJECT_NAME}_objs OBJECT
     src/greeting.cpp
     src/hello.cpp
+
+    src/components/LinkShortenerService.cpp
 )
+userver_add_grpc_library(${PROJECT_NAME}-proto PROTOS link_shortner.proto)
+
 target_link_libraries(
     ${PROJECT_NAME}_objs
-    PUBLIC userver::core #
+    PUBLIC userver::core userver::grpc userver::grpc-reflection userver::ydb
 )
+
+target_link_libraries(${PROJECT_NAME}_objs PUBLIC ${PROJECT_NAME}-proto)
 
 
 # The Service
 add_executable(${PROJECT_NAME} src/main.cpp)
-target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_objs  userver::ydb)
+target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_objs)
 
 # Unit Tests
 add_executable(${PROJECT_NAME}_unittest src/greeting_test.cpp)

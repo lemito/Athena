@@ -33,8 +33,13 @@
   "forwardPorts": [
     8080
   ],
-  "image": "ghcr.io/userver-framework/ubuntu-22.04-userver-pg-dev:latest",
-  "mounts": [],
+  // "build": {
+  //   "dockerfile": "Dockerfile" TODO: перейти на YDB
+  // },
+  "image": "ghcr.io/userver-framework/ubuntu-22.04-userver-pg-dev",
+  "mounts": [
+    "source=/home/lemito/Athena/proto,target=/home/user/link_short/proto,type=bind,consistency=cached"
+  ],
   "onCreateCommand": "sudo git config --global --add safe.directory /home/user/link_short",
   "remoteUser": "user",
   "runArgs": [

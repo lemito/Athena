@@ -17,8 +17,7 @@ message Link {
 
 message CreateLinkRequest {
   string long_url = 1;
-  string user_id = 2;
-  optional string custom_alias = 3;
+  optional string custom_alias = 2;
 }
 
 message CreateLinkResponse { Link link = 1; }

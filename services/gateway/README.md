@@ -1,102 +1,37 @@
-# API Gateway
+# gateway
 
-REST → gRPC proxy gateway with JWT auth, YAML config, and hot reload.
+Template of a C++ service that uses [userver framework](https://github.com/userver-framework/userver).
 
-## Requirements
 
-- Go 1.22+
-- Environment variables for secrets (never stored in YAML)
+## Download and Build
 
-## Quick Start
+To create your own userver-based service follow the following steps:
 
-```bash
-# Set required secrets
-export GATEWAY_JWT_SECRET="your-hs256-secret-or-rs256-pem"
-export GATEWAY_ADMIN_TOKEN="some-secret-token"
+1. Press the "Use this template button" at the top right of this GitHub page
+2. Clone the service `git clone your-service-repo && cd your-service-repo && git submodule update --init`
+3. Give a proper name to your service and replace all the occurrences of "gateway" string with that name
+4. Feel free to tweak, adjust or fully rewrite the source code of your service.
 
-# Start gateway
-go run ./cmd/main.go
-```
 
-Server listens on `:8080` (override with `GATEWAY_PORT`).
+## Makefile
 
-## Configuration
+`PRESET` is either `debug`, `release`, or if you've added custom presets in `CMakeUserPresets.json`, it
+can also be `debug-custom`, `release-custom`.
 
-Config is in `configs/config.yaml`. Secrets live in env vars referenced by the YAML:
+* `make cmake-PRESET` - run cmake configure, update cmake options and source file lists
+* `make build-PRESET` - build the service
+* `make test-PRESET` - build the service and run all tests
+* `make start-PRESET` - build the service, start it in testsuite environment and leave it running
+* `make install-PRESET` - build the service and install it in directory set in environment `PREFIX`
+* `make` or `make all` - build and run all tests in `debug` and `release` modes
+* `make format` - reformat all C++ and Python sources
+* `make dist-clean` - clean build files and cmake cache
+* `make docker-COMMAND` - run `make COMMAND` in docker environment
+* `make docker-clean-data` - stop docker containers
 
-```yaml
-server:
-  port: 8080
-  admin_token_env: "GATEWAY_ADMIN_TOKEN"  # env var name, not the value
 
-auth:
-  jwt_secret_env: "GATEWAY_JWT_SECRET"    # env var name
-  jwt_algorithm: "HS256"                  # HS256, RS256, ES256
+## License
 
-services:
-  - name: link_short
-    transport: grpc_reflect               # grpc_reflect | rest | broker
-    address: "localhost:50051"
-    default_timeout_ms: 3000
-    routes:
-      - path: /links
-        method: POST
-        target: "link_shortener.LinkShortener/CreateLink"
-        auth_required: true
-
-      - path: /links/{code}
-        method: GET
-        target: "link_shortener.LinkShortener/FollowLink"
-        auth_required: false
-        path_params:
-          code: short_code                # {code} → field short_code in gRPC message
-
-      - path: /links/{code}
-        method: DELETE
-        target: "link_shortener.LinkShortener/DeleteLink"
-        auth_required: true
-        path_params:
-          code: short_code
-        timeout_ms: 5000                  # overrides service default
-```
-
-Config can be reloaded at runtime via file change (not yet implemented) or `POST /admin/reload` (not yet implemented).
-
-## Endpoints
-
-| Method | Path          | Auth Required | Description      |
-|--------|---------------|---------------|------------------|
-| GET    | /health       | no            | Health check     |
-| *      | per config    | per route     | Proxy to backend |
-
-## JWT Claims
-
-Required claim: `user_id` (string). The gateway extracts it from the validated token and forwards it to the backend in gRPC metadata as `x-user-id`.
-
-Supported algorithms: HS256, HS384, HS512, RS256, RS384, RS512, ES256, ES384, ES512.
-
-## Transport Architecture
-
-The gateway abstracts backend transport via the `Invoker` interface (`internal/transport/invoker.go`):
-
-- **grpc_reflect** (`internal/transport/grpc_reflect.go`) — the primary implementation. Uses gRPC Server Reflection to dynamically resolve method descriptors and invoke RPCs. **Backend must register reflection** (`reflection.Register(s)`).
-- **rest** (`internal/transport/rest.go`) — reserved, not yet implemented.
-- **broker** (`internal/transport/broker.go`) — reserved, not yet implemented.
-
-## Project Structure
-
-```
-services/gateway/
-├── cmd/main.go              # entry point, graceful shutdown
-├── internal/
-│   ├── config/              # YAML parsing, validation, env secrets
-│   ├── transport/           # Invoker interface + implementations
-│   ├── registry/            # service registry (name → invoker + routes)
-│   ├── proxy/               # request orchestration, status mapping
-│   ├── middleware/          # JWT auth + structured logging (zap)
-│   ├── router/              # HTTP routing with path params
-│   └── watcher/             # hot reload (fsnotify, not yet implemented)
-├── integration/             # E2E tests
-├── configs/config.yaml      # example config
-└── go.mod
-```
+The original template is distributed under the [Apache-2.0 License](https://github.com/userver-framework/userver/blob/develop/LICENSE)
+and [CLA](https://github.com/userver-framework/userver/blob/develop/CONTRIBUTING.md). Services based on the template may change
+the license and CLA.

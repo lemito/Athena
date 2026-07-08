@@ -7,6 +7,10 @@ components_manager:
         fs-task-processor:  # Make a separate task processor for filesystem bound tasks.
             worker_threads: $worker-fs-threads
 
+        grpc-blocking-task-processor:  # For blocking gRPC channel creation
+            worker_threads: 2
+            thread_name: grpc-worker
+
     default_task_processor: main-task-processor
 
     components:  # Configuring components that were registered via component_list
@@ -15,6 +19,23 @@ components_manager:
                 port: $server-port  # ...to listen on this port and...
                 task_processor: main-task-processor  # ...process incoming requests on this task processor.
 
+        # /// [static config client]
+        grpc-server-middlewares-pipeline:
+
+        # /// [static config server]
+        # yaml
+        # Common configuration for gRPC server
+        grpc-server:
+            # The single listening port for incoming RPCs
+            port: $grpc_server_port
+            port#fallback: 8091
+            completion-queue-count: 3
+
+        # Our GreeterService implementation
+        link_shortener-service:
+            task-processor: main-task-processor
+            # /// [static config server]
+
         logging:
             fs-task-processor: fs-task-processor
             loggers:
@@ -22,6 +43,10 @@ components_manager:
                     file_path: '@stderr'
                     level: $logger-level
                     overflow_behavior: discard  # Drop logs if the system is too busy to write them down.
+
+        grpc-reflection-service:
+            task-processor: main-task-processor
+            middlewares: []
 
         # Dynamic config options. Cache is disabled, updates are disabled.
         dynamic-config:

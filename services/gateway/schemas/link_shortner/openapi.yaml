@@ -1,0 +1,105 @@
+openapi: 3.0.3
+
+info:
+  title: Link Shortener API
+  version: "0.0.1"
+  description: REST API for link shortening service.
+
+servers:
+  - url: /
+
+paths:
+  /links:
+    post:
+      summary: Create short link
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateLinkRequest'
+      responses:
+        "201":
+          description: Link created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateLinkResponse'
+        "400":
+          description: Invalid request
+        "401":
+          description: Unauthorized
+
+  /links/{short_code}:
+    delete:
+      summary: Delete short link
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: short_code
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Link deleted
+        "401":
+          description: Unauthorized
+        "404":
+          description: Link not found
+
+  /{short_code}:
+    get:
+      summary: Redirect to original URL
+      parameters:
+        - in: path
+          name: short_code
+          required: true
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirect
+          headers:
+            Location:
+              description: Original URL
+              schema:
+                type: string
+                format: uri
+        "404":
+          description: Link not found
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    CreateLinkRequest:
+      type: object
+      required:
+        - original_link
+      properties:
+        original_link:
+          type: string
+          format: uri
+          example: https://example.com/very/long/url
+
+    CreateLinkResponse:
+      type: object
+      required:
+        - short_code
+        - short_link
+      properties:
+        short_code:
+          type: string
+          example: aBc123
+        short_link:
+          type: string
+          format: uri
+          example: https://short.ly/aBc123
