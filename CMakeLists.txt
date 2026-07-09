@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(my_monorepo CXX)
 
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/services/link_short/cmake")
 include(services/link_short/cmake/DownloadUserver.cmake)
 
 set(USERVER_FEATURE_CHAOTIC_EXPERIMENTAL ON CACHE BOOL "Enable chaotic openapi" FORCE)
