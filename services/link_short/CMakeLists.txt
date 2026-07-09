@@ -25,7 +25,7 @@ add_library(
 
     src/components/LinkShortenerService.cpp
 )
-userver_add_grpc_library(${PROJECT_NAME}-proto PROTOS link_shortner.proto)
+userver_add_grpc_library(${PROJECT_NAME}-proto PROTOS ${CMAKE_SOURCE_DIR}/proto/link_shortner.proto)
 
 target_link_libraries(
     ${PROJECT_NAME}_objs

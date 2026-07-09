@@ -1,3 +1,14 @@
+/**
+ * @file gen.hpp
+ * @author lemito
+ * @brief Small library for generate unique id
+ * @version 0.1
+ * @date 2026-07-09
+ * 
+ * @copyright Copyright (c) 2026
+ * 
+ */
+
 #pragma once
 
 #include <array>
@@ -92,7 +103,7 @@ class SnowflakeIdGenerator {
   std::string NextIdString() {
     auto id = NextId();
     std::array<char, 17> buf_{0};
-    std::snprintf(buf_, sizeof(buf_), "%016llx", id);
+    std::snprintf(buf_.data(), sizeof(buf_), "%016lx", id);
     return std::string(buf_.data(), 16);
   }
 };
