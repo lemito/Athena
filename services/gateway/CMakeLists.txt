@@ -90,6 +90,9 @@ userver_target_generate_openapi_handlers(
     SCHEMAS ${SCHEMAS}
 )
 
+# The Service
+add_executable(${PROJECT_NAME} src/main.cpp)
+
 # /// [generate-config]
 userver_generate_config_yaml(
     ${PROJECT_NAME}
@@ -97,9 +100,6 @@ userver_generate_config_yaml(
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/config.yaml"
 )
 # /// [generate-config]
-
-# The Service
-add_executable(${PROJECT_NAME} src/main.cpp)
 target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_objs)
 
 # Unit Tests
