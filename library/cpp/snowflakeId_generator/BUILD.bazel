@@ -1,0 +1,6 @@
+cc_library(
+    name = "snowflakeId_generator",
+    srcs = ["gen.cpp"],
+    hdrs = ["gen.hpp"],
+    visibility = ["//visibility:public"],
+)

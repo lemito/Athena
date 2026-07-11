@@ -1,0 +1,7 @@
+cc_test(
+    name = "test_snowflake",
+    srcs = ["test.cpp"],
+    deps = [
+        "//library/cpp/snowflakeId_generator",
+    ],
+)
