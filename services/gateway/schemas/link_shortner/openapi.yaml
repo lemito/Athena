@@ -12,8 +12,6 @@ paths:
   /links:
     post:
       summary: Create short link
-      security:
-        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -35,8 +33,6 @@ paths:
   /links/{short_code}:
     delete:
       summary: Delete short link
-      security:
-        - bearerAuth: []
       parameters:
         - in: path
           name: short_code
@@ -63,12 +59,6 @@ paths:
       responses:
         "302":
           description: Redirect
-          headers:
-            Location:
-              description: Original URL
-              schema:
-                type: string
-                format: uri
         "404":
           description: Link not found
 

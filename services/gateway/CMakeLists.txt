@@ -90,6 +90,14 @@ userver_target_generate_openapi_handlers(
     SCHEMAS ${SCHEMAS}
 )
 
+# /// [generate-config]
+userver_generate_config_yaml(
+    ${PROJECT_NAME}
+    BASE_CONFIGS "${CMAKE_CURRENT_SOURCE_DIR}/configs/static_config.yaml"
+    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/config.yaml"
+)
+# /// [generate-config]
+
 # The Service
 add_executable(${PROJECT_NAME} src/main.cpp)
 target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_objs)
@@ -105,7 +113,7 @@ target_link_libraries(${PROJECT_NAME}_benchmark PRIVATE ${PROJECT_NAME}_objs use
 add_google_benchmark_tests(${PROJECT_NAME}_benchmark)
 
 # Functional testing
-userver_testsuite_add_simple()
+userver_testsuite_add_simple(CONFIG_PATH "${CMAKE_CURRENT_BINARY_DIR}/config.yaml")
 
 # Install
 include(GNUInstallDirs)
