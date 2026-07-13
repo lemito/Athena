@@ -38,7 +38,7 @@ userver_add_grpc_library(link_shortner_proto
 target_link_libraries(
     ${PROJECT_NAME}_objs
     PUBLIC userver::core userver::grpc userver::grpc-reflection userver::ydb
-    PRIVATE snowflakeId_generator
+    PUBLIC snowflakeId_generator
 )
 
 target_link_libraries(${PROJECT_NAME}_objs PUBLIC link_shortner_proto)

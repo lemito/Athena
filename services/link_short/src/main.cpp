@@ -24,7 +24,7 @@ int main(int argc, char* argv[]) {
             .AppendComponentList(userver::clients::http::ComponentList())
             .Append<userver::clients::dns::Component>()
             .Append<userver::server::handlers::TestsControl>()
-            .AppendComponentList(ugrpc::server::MinimalComponentList())
+            .AppendComponentList(userver::ugrpc::server::MinimalComponentList())
             .Append<userver::congestion_control::Component>()
             .Append<userver::ydb::YdbComponent>()
             .Append<link_short::Hello>()

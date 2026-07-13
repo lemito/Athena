@@ -1,0 +1,40 @@
+// авторизация в metadata
+
+syntax = "proto3";
+
+package link_shortener;
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/empty.proto";
+
+message Link {
+  string id = 1;
+  string long_url = 2;
+  string short_code = 3;
+  string owner_id = 4;
+  google.protobuf.Timestamp created_at = 5;
+}
+
+message CreateLinkRequest {
+  string long_url = 1;
+  optional string custom_alias = 2;
+}
+
+message CreateLinkResponse { Link link = 1; }
+
+message FollowLinkRequest {
+  string short_code = 1;
+}  // далее просто перенаправляет на него или редиректит ()
+
+message FollowLinkResponse { string long_url = 1; }
+
+message DeleteLinkRequest {
+  string short_code = 1;
+  string user_id = 2;
+}
+
+service LinkShortener {
+  rpc CreateLink(CreateLinkRequest) returns(CreateLinkResponse);
+  rpc FollowLink(FollowLinkRequest) returns(FollowLinkResponse);
+  rpc DeleteLink(DeleteLinkRequest) returns(google.protobuf.Empty);
+}
