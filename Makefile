@@ -7,6 +7,7 @@ all: configure build
 
 configure:
 	cmake -B build \
+	-G Ninja \
 	-DCMAKE_C_COMPILER=gcc-13 -DCMAKE_CXX_COMPILER=g++-13 \
 	-DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" \
 	-DCMAKE_BUILD_TYPE=Release \
@@ -18,4 +19,6 @@ build:
 	cmake --build build --parallel $(NPROC)
 
 clean:
-	rm -rf build
+	cd build
+	rm -rf CMakeCache.txt CMakeFiles/ cmake_install.cmake build.ninja
+	cd ..

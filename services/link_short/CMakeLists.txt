@@ -17,22 +17,31 @@ userver_setup_environment()
 
 include_directories(src)
 
-
 add_library(
     ${PROJECT_NAME}_objs OBJECT
     src/greeting.cpp
     src/hello.cpp
 
-    src/components/LinkShortenerService.cpp
+    src/components/link_shortener/LinkShortenerService.cpp
+    src/components/link_shortener/create_link_handler.cpp
+    src/components/link_shortener/follow_link_handler.cpp
+    src/components/link_shortener/delete_link_handler.cpp
+    src/components/link_shortener/LinkShortenerComponent.cpp
+    src/components/link_repository/LinkRepository.cpp
 )
-userver_add_grpc_library(${PROJECT_NAME}-proto PROTOS ${CMAKE_SOURCE_DIR}/proto/link_shortner.proto)
+#userver_add_grpc_library(${PROJECT_NAME}-proto PROTOS ${CMAKE_SOURCE_DIR}/proto/link_shortner.proto)
+userver_add_grpc_library(link_shortner_proto
+    SOURCE_PATH "${CMAKE_SOURCE_DIR}/proto"
+    PROTOS link_shortner.proto
+)
 
 target_link_libraries(
     ${PROJECT_NAME}_objs
     PUBLIC userver::core userver::grpc userver::grpc-reflection userver::ydb
+    PRIVATE snowflakeId_generator
 )
 
-target_link_libraries(${PROJECT_NAME}_objs PUBLIC ${PROJECT_NAME}-proto)
+target_link_libraries(${PROJECT_NAME}_objs PUBLIC link_shortner_proto)
 
 
 # The Service

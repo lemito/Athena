@@ -22,6 +22,16 @@ components_manager:
         # /// [static config client]
         grpc-server-middlewares-pipeline:
 
+        ydb:
+            databases:
+                sampledb:
+                    endpoint: $ydb-endpoint
+                    database: $ydb-database
+                    sync-start: true
+
+        link-repository:
+            task-processor: main-task-processor
+
         # /// [static config server]
         # yaml
         # Common configuration for gRPC server
