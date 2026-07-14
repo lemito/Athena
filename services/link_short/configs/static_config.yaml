@@ -1,50 +1,31 @@
 components_manager:
-    task_processors:  # Task processor is an executor for coroutine tasks
+    task_processors:
+        main-task-processor:
+            worker_threads: $worker-threads
 
-        main-task-processor:  # Make a task processor for CPU-bound coroutine tasks.
-            worker_threads: $worker-threads  # Process tasks in 4 threads.
-
-        fs-task-processor:  # Make a separate task processor for filesystem bound tasks.
+        fs-task-processor:
             worker_threads: $worker-fs-threads
-
-        grpc-blocking-task-processor:  # For blocking gRPC channel creation
-            worker_threads: 2
-            thread_name: grpc-worker
 
     default_task_processor: main-task-processor
 
-    components:  # Configuring components that were registered via component_list
+    components:
         server:
-            listener:  # configuring the main listening socket...
-                port: $server-port  # ...to listen on this port and...
-                task_processor: main-task-processor  # ...process incoming requests on this task processor.
-
-        # /// [static config client]
-        grpc-server-middlewares-pipeline:
+            listener:
+                port: $server-port
+                task_processor: main-task-processor
 
         ydb:
             databases:
                 sampledb:
                     endpoint: $ydb-endpoint
                     database: $ydb-database
-                    sync-start: true
+                    sync_start: true
 
-        link-repository:
-            task-processor: main-task-processor
+        link-repository: {}
 
-        # /// [static config server]
-        # yaml
-        # Common configuration for gRPC server
-        grpc-server:
-            # The single listening port for incoming RPCs
-            port: $grpc_server_port
-            port#fallback: 8091
-            completion-queue-count: 3
+        link-service: {}
 
-        # Our GreeterService implementation
-        link_shortener-service:
-            task-processor: main-task-processor
-            # /// [static config server]
+        chaotic-openapi-factories: {}
 
         logging:
             fs-task-processor: fs-task-processor
@@ -52,16 +33,9 @@ components_manager:
                 default:
                     file_path: '@stderr'
                     level: $logger-level
-                    overflow_behavior: discard  # Drop logs if the system is too busy to write them down.
+                    overflow_behavior: discard
 
-        grpc-reflection-service:
-            task-processor: main-task-processor
-            middlewares: []
-
-        # Dynamic config options. Cache is disabled, updates are disabled.
         dynamic-config:
-            # For most of userver dynamic configs, defaults are used, some are overridden here.
-            # See userver "dynamic config" docs for what configs exist.
             defaults:
                 HTTP_CLIENT_CONNECTION_POOL_SIZE: 1000
 
@@ -89,8 +63,3 @@ components_manager:
             task_processor: main-task-processor
             throttling_enabled: false
             url_trailing_slash: strict-match
-
-        handler-hello:  # Finally! Our handler.
-            path: /hello  # Registering handler by URL '/hello'.
-            method: GET,POST  # It will only reply to GET (HEAD) and POST requests.
-            task_processor: main-task-processor  # Run it on CPU bound task processor

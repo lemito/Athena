@@ -32,6 +32,10 @@ components_manager:
 
         testsuite-support: {}
 
+        gateway-client:
+            middlewares:
+                qos-test: {}
+
         congestion-control:
 
         http-client:

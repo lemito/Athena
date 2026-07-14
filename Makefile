@@ -22,3 +22,6 @@ clean:
 	cd build
 	rm -rf CMakeCache.txt CMakeFiles/ cmake_install.cmake build.ninja
 	cd ..
+
+start-test-*:
+	ctest --test-dir build/services/* -V

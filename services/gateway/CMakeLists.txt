@@ -1,25 +1,7 @@
 cmake_minimum_required(VERSION 3.12...3.31)
 project(gateway CXX)
 
-# list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
-
-# include(DownloadUserver)
-
-# find_package(
-#     userver
-#     COMPONENTS universal
-#                core 
-#                chaotic
-#                grpc
-#     QUIET
-# )
-# if(NOT userver_FOUND)
-#     # Tries TRY_DIR first, falls back to downloading userver from GitHub using CPM.
-#     download_userver(TRY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/userver")
-# endif()
-
 userver_setup_environment()
-
 
 # Common sources
 include_directories(src)
@@ -39,56 +21,15 @@ target_link_libraries(
 userver_add_grpc_library(${PROJECT_NAME}_proto PROTOS handlers/hello.proto)
 target_link_libraries(${PROJECT_NAME}_objs PUBLIC ${PROJECT_NAME}_proto)
 
-# /// [chaotic] cmake
-# userver_target_generate_openapi_client(
-#     ${PROJECT_NAME}-client-test_objs
-#     NAME test
-#     OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/clients/test"
-#     SCHEMAS ${CMAKE_CURRENT_SOURCE_DIR}/clients/test.yaml
-#     ARGS "--dynamic-config" "TEST_CLIENT_QOS"
-# )
-# target_link_libraries(${PROJECT_NAME}_objs ${PROJECT_NAME}-client-test_objs)
-# /// [chaotic]
-
-# /// [chaotic-handler] cmake
-# userver_target_generate_openapi_handlers(
-#     ${PROJECT_NAME}-handler-link_shortner_objs
-#     NAME link_shortner
-#     OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/handlers/link_shortner"
-#     SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src"
-#     SCHEMAS "${CMAKE_CURRENT_SOURCE_DIR}/schemas/link_shortner/openapi.yaml"
-# )
-# target_link_libraries(${PROJECT_NAME}_objs PRIVATE ${PROJECT_NAME}-handler-link_shortner_objs)
-# /// [chaotic-handler]
-
-# file(GLOB_RECURSE SCHEMAS ${CMAKE_CURRENT_SOURCE_DIR}/schemas/*.yaml)
-# userver_target_generate_chaotic(${PROJECT_NAME}-chgen
-#     LAYOUT "/components/schemas/([^/]*)/=gateway::handlers::{0}"
-#     GENERATE_SERIALIZERS
-#     OUTPUT_DIR
-#         ${CMAKE_CURRENT_BINARY_DIR}/src
-#     SCHEMAS
-#         ${SCHEMAS}
-#     RELATIVE_TO
-#         ${CMAKE_CURRENT_SOURCE_DIR}
-# )
-# target_link_libraries(${PROJECT_NAME}_objs PUBLIC ${PROJECT_NAME}-chgen)
-file(GLOB_RECURSE SCHEMAS "${CMAKE_CURRENT_SOURCE_DIR}/schemas/*.yaml")
+file(GLOB_RECURSE SCHEMAS "${CMAKE_SOURCE_DIR}/schemas/*.yaml")
 
 userver_target_generate_openapi_client(
     ${PROJECT_NAME}-chgen-client
-    NAME test
+    NAME gateway
     OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/src/client"
     SCHEMAS ${SCHEMAS}
 )
-
-userver_target_generate_openapi_handlers(
-    ${PROJECT_NAME}-chgen-handlers
-    NAME test
-    OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/src/handlers"
-    SRC_DIR "${CMAKE_CURRENT_BINARY_DIR}/src/handlers"
-    SCHEMAS ${SCHEMAS}
-)
+target_link_libraries(${PROJECT_NAME}_objs PUBLIC ${PROJECT_NAME}-chgen-client)
 
 # The Service
 add_executable(${PROJECT_NAME} src/main.cpp)

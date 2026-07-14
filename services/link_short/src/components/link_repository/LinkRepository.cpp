@@ -2,8 +2,10 @@
 
 #include <chrono>
 
+#include <string>
 #include <userver/components/component_context.hpp>
 #include <userver/ydb/query.hpp>
+#include <userver/ydb/table.hpp>
 #include <userver/ydb/transaction.hpp>
 #include <userver/ydb/types.hpp>
 

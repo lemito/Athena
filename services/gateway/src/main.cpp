@@ -8,26 +8,27 @@
 #include <userver/server/handlers/tests_control.hpp>
 #include <userver/testsuite/testsuite_support.hpp>
 
-#include <userver/ugrpc/server/component_list.hpp> 
+#include <userver/ugrpc/server/component_list.hpp>
 
 #include <userver/utils/daemon_run.hpp>
 
 #include <hello.hpp>
-#include <hello_grpc.hpp>     
+#include <hello_grpc.hpp>
+#include "clients/gateway/component.hpp"
 
 int main(int argc, char* argv[]) {
-    auto component_list =
-        userver::components::MinimalServerComponentList()
-            .Append<userver::server::handlers::Ping>()
-            .Append<userver::components::TestsuiteSupport>()
-            .AppendComponentList(userver::clients::http::ComponentList())
-            .Append<userver::clients::dns::Component>()
-            .Append<userver::server::handlers::TestsControl>()
-            .Append<userver::congestion_control::Component>()
-            .Append<gateway::Hello>()
-            .AppendComponentList(userver::ugrpc::server::MinimalComponentList())
-            .Append<gateway::HelloGrpc>()
-        ;
+  auto component_list =
+      userver::components::MinimalServerComponentList()
+          .Append<userver::server::handlers::Ping>()
+          .Append<userver::components::TestsuiteSupport>()
+          .AppendComponentList(userver::clients::http::ComponentList())
+          .Append<userver::clients::dns::Component>()
+          .Append<userver::server::handlers::TestsControl>()
+          .Append<userver::congestion_control::Component>()
+          .Append<gateway::Hello>()
+          .AppendComponentList(userver::ugrpc::server::MinimalComponentList())
+          .Append<gateway::HelloGrpc>()
+          .Append<::clients::gateway::Component>();
 
-    return userver::utils::DaemonMain(argc, argv, component_list);
+  return userver::utils::DaemonMain(argc, argv, component_list);
 }

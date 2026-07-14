@@ -6,8 +6,8 @@
 #include <string_view>
 
 #include <userver/components/component_base.hpp>
+
 #include <userver/ydb/component.hpp>
-#include <userver/ydb/table.hpp>
 
 namespace link_shortener {
 
