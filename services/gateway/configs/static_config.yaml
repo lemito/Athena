@@ -33,6 +33,7 @@ components_manager:
         testsuite-support: {}
 
         gateway-client:
+            base_url: $link-short-url
             middlewares:
                 qos-test: {}
 
@@ -73,3 +74,5 @@ components_manager:
             task-processor: main-task-processor
 
         chaotic-openapi-factories: {}
+
+        gateway-service: {}

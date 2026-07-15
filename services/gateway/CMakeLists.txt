@@ -8,13 +8,14 @@ include_directories(src)
 
 add_library(
     ${PROJECT_NAME}_objs OBJECT
-    src/greeting.cpp #
-    src/hello.cpp #
+    src/greeting.cpp
+    src/hello.cpp
     src/hello_grpc.cpp
+    src/gateway_components.cpp
 )
 target_link_libraries(
     ${PROJECT_NAME}_objs
-    PUBLIC userver::core #
+    PUBLIC userver::core
            userver::grpc
 )
 
@@ -30,6 +31,17 @@ userver_target_generate_openapi_client(
     SCHEMAS ${SCHEMAS}
 )
 target_link_libraries(${PROJECT_NAME}_objs PUBLIC ${PROJECT_NAME}-chgen-client)
+
+
+userver_target_generate_openapi_handlers(
+    ${PROJECT_NAME}-chgen-handlers
+    NAME gateway
+    OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/src/handlers"
+    SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    SCHEMAS ${SCHEMAS}
+)
+target_link_libraries(${PROJECT_NAME}-chgen-handlers ${PROJECT_NAME}-chgen-client)
+target_link_libraries(${PROJECT_NAME}_objs PUBLIC ${PROJECT_NAME}-chgen-handlers)
 
 # The Service
 add_executable(${PROJECT_NAME} src/main.cpp)

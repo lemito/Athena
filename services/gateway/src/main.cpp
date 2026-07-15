@@ -7,14 +7,17 @@
 #include <userver/server/handlers/ping.hpp>
 #include <userver/server/handlers/tests_control.hpp>
 #include <userver/testsuite/testsuite_support.hpp>
-
 #include <userver/ugrpc/server/component_list.hpp>
-
 #include <userver/utils/daemon_run.hpp>
 
 #include <hello.hpp>
 #include <hello_grpc.hpp>
-#include "clients/gateway/component.hpp"
+
+#include <clients/gateway/component.hpp>
+
+#include <handlers/gateway/chaotic_handlers_list.hpp>
+
+#include <gateway_components.hpp>
 
 int main(int argc, char* argv[]) {
   auto component_list =
@@ -28,7 +31,10 @@ int main(int argc, char* argv[]) {
           .Append<gateway::Hello>()
           .AppendComponentList(userver::ugrpc::server::MinimalComponentList())
           .Append<gateway::HelloGrpc>()
-          .Append<::clients::gateway::Component>();
+
+          .Append<::clients::gateway::Component>()
+          .Append<gateway::GatewayComponent>()
+          .AppendComponentList(::handlers::gateway::ChaoticHandlersList());
 
   return userver::utils::DaemonMain(argc, argv, component_list);
 }
