@@ -33,9 +33,11 @@ components_manager:
         testsuite-support: {}
 
         gateway-client:
-            base_url: $link-short-url
+            base-url: $link-short-url
             middlewares:
                 qos-test: {}
+
+        chaotic-client-middleware-qos-test: {}
 
         congestion-control:
 

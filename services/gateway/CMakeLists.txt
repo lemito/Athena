@@ -49,7 +49,9 @@ add_executable(${PROJECT_NAME} src/main.cpp)
 # /// [generate-config]
 userver_generate_config_yaml(
     ${PROJECT_NAME}
-    BASE_CONFIGS "${CMAKE_CURRENT_SOURCE_DIR}/configs/static_config.yaml"
+    BASE_CONFIGS
+        "${CMAKE_CURRENT_BINARY_DIR}/src/handlers/config.chaotic.yaml"
+        "${CMAKE_CURRENT_SOURCE_DIR}/configs/static_config.yaml"
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/config.yaml"
 )
 # /// [generate-config]

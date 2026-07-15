@@ -7,3 +7,5 @@ is-testing: true
 server-port: 8080
 
 grpc-server-port: 8081
+
+link-short-url: http://localhost:9999  # overridden by conftest userver_config_hook

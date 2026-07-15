@@ -14,18 +14,20 @@ Response View::Handle(Request&& request, Deps&& deps) {
 
   const ::clients::gateway::links::post::Request client_request{
       .x_user_id = std::move(request.x_user_id),
-      .body = ::clients::gateway::CreateLinkRequest{
-          .original_link = std::move(request.body.original_link),
-      },
+      .body =
+          ::clients::gateway::CreateLinkRequest{
+              .original_link = std::move(request.body.original_link),
+          },
   };
 
   try {
     const auto response = client.LinksPost(client_request);
     return Response201{
-        .body = ::handlers::gateway::CreateLinkResponse{
-            .short_code = response.body.short_code,
-            .short_link = response.body.short_link,
-        },
+        .body =
+            ::handlers::gateway::CreateLinkResponse{
+                .short_code = response.body.short_code,
+                .short_link = response.body.short_link,
+            },
     };
   } catch (const ::clients::gateway::links::post::Response400&) {
     throw Response400{};
