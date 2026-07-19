@@ -1,5 +1,6 @@
 #include "view.hpp"
 
+#include <exception>
 #include <gateway_components.hpp>
 
 #include <clients/gateway/exceptions.hpp>
@@ -19,6 +20,13 @@ Response View::Handle(Request&& request, Deps&& deps) {
               .original_link = std::move(request.body.original_link),
           },
   };
+
+  try {
+    /**
+     * TODO: 
+     */
+  } catch (const std::exception& e) {
+  }
 
   try {
     const auto response = client.LinksPost(client_request);

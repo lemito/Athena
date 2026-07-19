@@ -1,23 +1,29 @@
 #include "view.hpp"
+#include <gateway_components.hpp>
+
+#include <clients/gateway/exceptions.hpp>
+#include <clients/gateway/requests.hpp>
+#include <clients/gateway/responses.hpp>
+#include <utility>
+#include "handlers/gateway/links_{short_code}/delete/responses.hpp"
 
 namespace handlers::gateway::links_short_code::delete_ {
 
-Response View::Handle(Request&& /*request*/, Deps&& /*deps*/) {
-  // Handle request using dependencies from Deps (clients, caches, configs, databases...)
-  return {};
+Response View::Handle(Request&& request, Deps&& deps) {
+  auto& client = deps[::gateway::kGatewayDep];
+
+  const ::clients::gateway::links_short_code::delete_::Request client_request{
+      .x_user_id = std::move(request.x_user_id),
+      .short_code = std::move(request.short_code)};
+
+  try {
+    [[maybe_unused]] const auto response =
+        client.LinksShortCodeDelete(client_request);
+    return Response204{};
+  } catch (const Response404&) {
+    throw Response404{};
+  } catch (const Response401&) {
+    throw Response401{};
+  }
 }
-
-/*
-
-std::string View::GetResponseForLogging(
-    const Response& response,
-    const std::string& serialized_response,
-    USERVER_NAMESPACE::server::request::RequestContext& context) {
-    (void)response;
-    (void)serialized_response;
-    (void)context;
-    return {};
-}
-*/
-
 }  // namespace handlers::gateway::links_short_code::delete_
