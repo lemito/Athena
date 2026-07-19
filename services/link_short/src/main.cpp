@@ -6,6 +6,8 @@
 #include <userver/congestion_control/component.hpp>
 #include <userver/server/handlers/ping.hpp>
 #include <userver/server/handlers/tests_control.hpp>
+#include <userver/storages/secdist/component.hpp>
+#include <userver/storages/secdist/provider_component.hpp>
 #include <userver/testsuite/testsuite_support.hpp>
 #include <userver/utils/daemon_run.hpp>
 #include <userver/ydb/component.hpp>
@@ -23,6 +25,8 @@ int main(int argc, char* argv[]) {
           .Append<userver::clients::dns::Component>()
           .Append<userver::server::handlers::TestsControl>()
           .Append<userver::congestion_control::Component>()
+          .Append<userver::components::DefaultSecdistProvider>()
+          .Append<userver::components::Secdist>()
           .Append<userver::ydb::YdbComponent>()
           .Append<link_shortener::LinkRepository>()
           .Append<link_shortener::LinkServiceComponent>()

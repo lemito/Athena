@@ -36,7 +36,7 @@ build:
 	cmake --build build --parallel 2
 
 clean:
-	rm -rf build
+	
 
 start-test-*:
 	ctest --test-dir build/services/* -V
