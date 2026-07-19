@@ -11,6 +11,10 @@ set(USERVER_FEATURE_GRPC_REFLECTION ON CACHE BOOL "Enable grpc-reflection" FORCE
 
 download_userver(TRY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/userver")
 
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    add_compile_options(-Wno-missing-template-arg-list-after-template-kw)
+endif()
+
 # Lib
 add_subdirectory(library/cpp)
 

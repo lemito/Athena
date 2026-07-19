@@ -6,15 +6,35 @@
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
-        "CMAKE_C_COMPILER": "gcc-13",
-        "CMAKE_CXX_COMPILER": "g++-13",
-        "CMAKE_EXE_LINKER_FLAGS": "-fuse-ld=lld",
-        "CMAKE_SHARED_LINKER_FLAGS": "-fuse-ld=lld",
-        "CMAKE_BUILD_TYPE": "Release",
-        "USERVER_PYTHON_PATH": "/usr/bin/python3",
+        "CMAKE_C_COMPILER": "clang-22",
+        "CMAKE_CXX_COMPILER": "clang++-22",
+        "CMAKE_EXE_LINKER_FLAGS": "-fuse-ld=lld-22 -lbrotlicommon",
+        "CMAKE_SHARED_LINKER_FLAGS": "-fuse-ld=lld-22 -lbrotlicommon",
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_JOB_POOLS": "link_pool=$env{LINK_JOBS}",
+        "CMAKE_JOB_POOL_LINK": "link_pool",
+        "USERVER_PYTHON_PATH": "$env{PYTHON_BIN}",
+        "Python3_EXECUTABLE": "$env{PYTHON_BIN}",
         "USERVER_PIP_USE_UV": "ON",
+        "USERVER_FORCE_DOWNLOAD_RE2": "ON",
+        "USERVER_DOWNLOAD_PACKAGE_RE2": "ON",
+        "USERVER_FORCE_DOWNLOAD_BOOST": "ON",
+        "USERVER_FEATURE_STACKTRACE": "OFF",
         "CPM_SOURCE_CACHE": "$env{HOME}/.cache/CPM"
       }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "release",
+      "configurePreset": "release"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "output": { "verbosity": "verbose" }
     }
   ]
 }
