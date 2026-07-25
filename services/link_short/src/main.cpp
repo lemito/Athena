@@ -16,6 +16,31 @@
 #include "handlers/link_short/chaotic_handlers_list.hpp"
 #include "link_service_component.hpp"
 
+#include <userver/chaotic/openapi/server/dependencies.hpp>
+
+namespace {
+using namespace USERVER_NAMESPACE::chaotic::openapi::server::dependencies::impl;
+
+[[maybe_unused]] bool kForceRegLinksPost =
+    (GetBuilders<handlers::link_short::links::post::HandlerTag>().emplace_back(
+         BuildAndStore<link_shortener::LinkRepository&, void,
+                       handlers::link_short::links::post::HandlerTag>),
+     true);
+
+[[maybe_unused]] bool kForceRegLinksDelete =
+    (GetBuilders<handlers::link_short::links_short_code::delete_::HandlerTag>()
+         .emplace_back(
+             BuildAndStore<link_shortener::LinkRepository&, void,
+                           handlers::link_short::links_short_code::delete_::HandlerTag>),
+     true);
+
+[[maybe_unused]] bool kForceRegShortCodeGet =
+    (GetBuilders<handlers::link_short::short_code::get::HandlerTag>().emplace_back(
+         BuildAndStore<link_shortener::LinkRepository&, void,
+                       handlers::link_short::short_code::get::HandlerTag>),
+     true);
+}  // namespace
+
 int main(int argc, char* argv[]) {
   auto component_list =
       userver::components::MinimalServerComponentList()

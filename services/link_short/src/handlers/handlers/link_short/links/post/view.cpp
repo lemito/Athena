@@ -41,7 +41,7 @@ Response View::Handle(Request&& request, Deps&& deps) {
 
   return Response201{{
       .short_code = short_code,
-      .short_link = fmt::format("sh.some-domain.ru/{}", short_code),
+      .short_link = fmt::format("https://sh.some-domain.ru/{}", short_code),
   }};
 }
 

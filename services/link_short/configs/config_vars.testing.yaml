@@ -6,5 +6,5 @@ is-testing: true
 
 server-port: 8080
 
-ydb-endpoint: grpc://localhost:2136
+ydb-endpoint: localhost:2136
 ydb-database: /local

@@ -13,7 +13,6 @@ services:
       - ./deploy/ydb/init.d:/init.d
     environment:
       GRPC_PORT: 2136
-      GRPC_TLS_PORT: 2135
       MON_PORT: 8765
       YDB_USE_IN_MEMORY_PDISKS: "1"
     restart: unless-stopped

@@ -20,9 +20,9 @@ Response View::Handle(Request&& request, Deps&& deps) {
     [[maybe_unused]] const auto response =
         client.LinksShortCodeDelete(client_request);
     return Response204{};
-  } catch (const Response404&) {
+  } catch (const ::clients::gateway::links_short_code::delete_::Response404&) {
     throw Response404{};
-  } catch (const Response401&) {
+  } catch (const ::clients::gateway::links_short_code::delete_::Response401&) {
     throw Response401{};
   }
 }

@@ -20,10 +20,12 @@ components_manager:
                 retries: 3
           databases:
                 sampledb:
-                    endpoint: $ydb-endpoint
-                    database: $ydb-database
                     max_pool_size: 10
                     min_pool_size: 5
+                    endpoint: $ydb-endpoint
+                    database: $ydb-database
+                    # max_pool_size: 10
+                    # min_pool_size: 5
 
         link-repository: {}
 
@@ -35,6 +37,7 @@ components_manager:
             fs-task-processor: fs-task-processor
             loggers:
                 default:
+                    format: json
                     file_path: '@stderr'
                     level: $logger-level
                     overflow_behavior: discard
