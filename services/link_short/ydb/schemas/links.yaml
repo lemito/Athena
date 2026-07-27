@@ -1,0 +1,18 @@
+- path: links
+  primary_key:
+    - id
+  schema:
+    - name: id
+      type: Utf8
+    - name: long_url
+      type: Utf8
+    - name: short_code
+      type: Utf8
+    - name: owner_id
+      type: Utf8
+    - name: created_at
+      type: Timestamp
+  indexes:
+    - name: short_code_index
+      index_columns:
+        - short_code
