@@ -75,6 +75,10 @@ paths:
       responses:
         "302":
           description: Redirect
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowLinkResponse'
         "404":
           description: Link not found
 
@@ -106,6 +110,16 @@ components:
           type: string
           example: aBc123
         short_link:
+          type: string
+          format: uri
+          example: https://short.ly/aBc123
+
+    FollowLinkResponse:
+      type: object
+      required:
+        - long_link
+      properties:
+        long_link:
           type: string
           format: uri
           example: https://short.ly/aBc123

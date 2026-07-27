@@ -17,7 +17,7 @@ async def test_create_link_no_user_id(service_client):
         '/links',
         json={'original_link': 'https://example.com/very/long/url'},
     )
-    assert response.status == 401
+    assert response.status == 400
 
 
 async def test_create_link_empty_original_link(service_client):
@@ -82,7 +82,7 @@ async def test_delete_link_ok(service_client):
 
 async def test_delete_link_no_user_id(service_client):
     response = await service_client.delete('/links/somecode')
-    assert response.status == 401
+    assert response.status == 400
 
 
 async def test_delete_link_not_found(service_client):

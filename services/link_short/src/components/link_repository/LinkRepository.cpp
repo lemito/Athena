@@ -74,7 +74,12 @@ std::optional<LinkData> LinkRepository::GetLink(std::string_view short_code) {
 
 bool LinkRepository::DeleteLink(std::string_view short_code,
                                 std::string_view owner_id) {
-  auto response = table_client_->ExecuteDataQuery(
+  auto existing = GetLink(short_code);
+  if (!existing || existing->owner_id != owner_id) {
+    return false;
+  }
+
+  table_client_->ExecuteDataQuery(
       userver::ydb::Query(
           "DECLARE $short_code AS Utf8;"
           "DECLARE $owner_id AS Utf8;"

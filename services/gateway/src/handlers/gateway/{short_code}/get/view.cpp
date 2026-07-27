@@ -1,23 +1,26 @@
 #include "view.hpp"
+#include <gateway_components.hpp>
+
+#include <clients/gateway/exceptions.hpp>
+#include <clients/gateway/requests.hpp>
+#include <clients/gateway/responses.hpp>
 
 namespace handlers::gateway::short_code::get {
 
-Response View::Handle(Request&& /*request*/, Deps&& /*deps*/) {
-  // Handle request using dependencies from Deps (clients, caches, configs, databases...)
-  return {};
-}
+Response View::Handle(Request&& request, Deps&& deps) {
+  auto& client = deps[::gateway::kGatewayDep];
 
-/*
+  const ::clients::gateway::short_code::get::Request client_request{
+      .x_user_id = std::move(request.x_user_id),
+      .short_code = std::move(request.short_code),
+  };
 
-std::string View::GetResponseForLogging(
-    const Response& response,
-    const std::string& serialized_response,
-    USERVER_NAMESPACE::server::request::RequestContext& context) {
-    (void)response;
-    (void)serialized_response;
-    (void)context;
-    return {};
+  try {
+    const auto response = client.ShortCodeGet(client_request);
+    return Response302{.body = {.long_link = response.body.long_link}};
+  } catch (const ::clients::gateway::short_code::get::Response404&) {
+    throw Response404{};
+  }
 }
-*/
 
 }  // namespace handlers::gateway::short_code::get

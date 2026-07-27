@@ -11,7 +11,9 @@ Response View::Handle(Request&& request, Deps&& deps) {
   auto link = repo.GetLink(request.short_code);
   if (!link) throw Response404{};
 
-  return Response302{};
+  Response302 resp{.body = {.long_link = link->long_url}};
+
+  return resp;
 }
 
 }  // namespace handlers::link_short::short_code::get
