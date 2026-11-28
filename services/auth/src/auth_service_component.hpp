@@ -1,15 +1,14 @@
 #pragma once
 
-#include <cstdint>
-#include <mutex>
 #include <string>
 #include <string_view>
 #include <stdexcept>
-#include <unordered_map>
 #include <utility>
 
 #include <userver/chaotic/openapi/server/dependencies.hpp>
 #include <userver/components/component_base.hpp>
+#include <userver/ydb/component.hpp>
+#include <userver/ydb/table.hpp>
 #include <userver/yaml_config/schema.hpp>
 
 namespace auth_service {
@@ -64,18 +63,20 @@ class AuthServiceComponent final : public userver::components::ComponentBase {
   };
 
   std::string HashPassword(std::string_view password, std::string_view salt) const;
+  std::string HashToken(std::string_view token) const;
   std::string NewOpaqueToken() const;
   AuthTokens IssueTokens(const Account& account);
-  const Account& FindAccountByEmail(std::string_view email) const;
-  const Account& FindAccountById(std::string_view id) const;
+  Account FindAccountByEmail(std::string_view email) const;
+  Account FindAccountById(std::string_view id) const;
+  void StoreAccount(const Account& account);
+  void StoreRefreshToken(std::string_view token_hash, std::string_view user_id,
+                         std::string_view session_id);
 
+  std::shared_ptr<userver::ydb::TableClient> table_client_;
   std::string private_key_;
+  std::string public_key_;
   std::string issuer_;
   std::string audience_;
-  mutable std::mutex mutex_;
-  std::unordered_map<std::string, Account> accounts_by_email_;
-  std::unordered_map<std::string, std::string> refresh_to_user_;
-  std::unordered_map<std::string, Account> accounts_by_id_;
 };
 
 extern const deps::FactoryTag<AuthServiceComponent&> kAuthServiceDep;

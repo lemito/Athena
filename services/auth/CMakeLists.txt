@@ -8,7 +8,7 @@ add_library(
     ${PROJECT_NAME}_objs OBJECT
     src/auth_service_component.cpp
 )
-target_link_libraries(${PROJECT_NAME}_objs PUBLIC userver::core athena_auth)
+target_link_libraries(${PROJECT_NAME}_objs PUBLIC userver::core userver::ydb athena_auth)
 
 set(SCHEMAS
     "${CMAKE_SOURCE_DIR}/schemas/auth/openapi.yaml"
@@ -21,7 +21,7 @@ userver_target_generate_openapi_handlers(
     SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/handlers"
     SCHEMAS ${SCHEMAS}
 )
-target_link_libraries(${PROJECT_NAME}-chgen-handlers athena_auth)
+target_link_libraries(${PROJECT_NAME}-chgen-handlers athena_auth userver::ydb)
 target_link_libraries(${PROJECT_NAME}_objs PUBLIC ${PROJECT_NAME}-chgen-handlers)
 
 add_executable(${PROJECT_NAME} src/main.cpp)

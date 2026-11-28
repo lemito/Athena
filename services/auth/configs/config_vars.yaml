@@ -1,6 +1,9 @@
 auth-private-key: ""
+auth-public-key: ""
 auth-issuer: athena-auth
 auth-audience: athena-gateway
 server-port: 8090
 logger-level: info
 is-testing: true
+ydb-endpoint: localhost:2136
+ydb-database: /local

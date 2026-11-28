@@ -11,8 +11,24 @@ components_manager:
     components:
         auth-service:
             private-key: $auth-private-key
+            public-key: $auth-public-key
             issuer: $auth-issuer
             audience: $auth-audience
+
+        ydb:
+            operation-settings:
+                client-timeout: 1100ms
+                retries: 3
+            databases:
+                sampledb:
+                    max_pool_size: 10
+                    min_pool_size: 2
+                    endpoint: $ydb-endpoint
+                    database: $ydb-database
+
+        default-secdist-provider:
+            config: secure_data.json
+        secdist: {}
 
         server:
             listener:

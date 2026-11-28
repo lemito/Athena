@@ -4,13 +4,17 @@
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 
-#include <chrono>
 #include <array>
+#include <chrono>
 #include <iomanip>
+#include <optional>
 #include <sstream>
 #include <utility>
 
+#include <userver/components/component_context.hpp>
 #include <userver/components/container.hpp>
+#include <userver/ydb/query.hpp>
+#include <userver/ydb/types.hpp>
 #include <userver/yaml_config/merge_schemas.hpp>
 
 namespace auth_service {
@@ -18,6 +22,7 @@ namespace {
 
 constexpr int kPbkdf2Iterations = 210'000;
 constexpr int kPbkdf2OutputBytes = 32;
+constexpr auto kRefreshLifetime = std::chrono::hours{24 * 30};
 
 std::string ToHex(const unsigned char* data, std::size_t size) {
   std::ostringstream out;
@@ -52,6 +57,9 @@ properties:
     private-key:
         type: string
         description: RS256 private key in PEM format
+    public-key:
+        type: string
+        description: RS256 public key in PEM format
     issuer:
         type: string
         description: JWT issuer
@@ -65,7 +73,10 @@ AuthServiceComponent::AuthServiceComponent(
     const userver::components::ComponentConfig& config,
     const userver::components::ComponentContext& context)
     : ComponentBase(config, context),
+      table_client_(context.FindComponent<userver::ydb::YdbComponent>().GetTableClient(
+          "sampledb")),
       private_key_(config["private-key"].As<std::string>()),
+      public_key_(config["public-key"].As<std::string>()),
       issuer_(config["issuer"].As<std::string>()),
       audience_(config["audience"].As<std::string>()) {
   auto& factories =
@@ -88,45 +99,108 @@ std::string AuthServiceComponent::HashPassword(std::string_view password,
   return ToHex(output.data(), output.size());
 }
 
+std::string AuthServiceComponent::HashToken(std::string_view token) const {
+  std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
+  unsigned int digest_size = 0;
+  if (EVP_Digest(token.data(), token.size(), digest.data(), &digest_size,
+                 EVP_sha256(), nullptr) != 1) {
+    throw std::runtime_error("token hashing failed");
+  }
+  return ToHex(digest.data(), digest_size);
+}
+
 std::string AuthServiceComponent::NewOpaqueToken() const { return NewRandomHex(32); }
 
-const AuthServiceComponent::Account& AuthServiceComponent::FindAccountByEmail(
+void AuthServiceComponent::StoreAccount(const Account& account) {
+  const auto now = std::chrono::system_clock::now();
+  table_client_->RetryTx("create_auth_user", {}, [&](userver::ydb::TxActor& tx) {
+    tx.Execute(
+        userver::ydb::Query(
+            "DECLARE $id AS Utf8; DECLARE $email AS Utf8; "
+            "DECLARE $password_salt AS Utf8; DECLARE $password_hash AS Utf8; "
+            "DECLARE $created_at AS Timestamp; "
+            "UPSERT INTO `auth_users` (id, email, password_salt, password_hash, created_at) "
+            "VALUES ($id, $email, $password_salt, $password_hash, $created_at)"),
+        "$id", userver::ydb::Utf8{account.user.id}, "$email",
+        userver::ydb::Utf8{account.user.email}, "$password_salt",
+        userver::ydb::Utf8{account.salt}, "$password_hash",
+        userver::ydb::Utf8{account.password_hash}, "$created_at", now);
+    return userver::ydb::TxAction::kCommit;
+  });
+}
+
+void AuthServiceComponent::StoreRefreshToken(std::string_view token_hash,
+                                             std::string_view user_id,
+                                             std::string_view session_id) {
+  const auto now = std::chrono::system_clock::now();
+  const auto expires_at = now + kRefreshLifetime;
+  table_client_->RetryTx("store_refresh_session", {}, [&](userver::ydb::TxActor& tx) {
+    tx.Execute(
+        userver::ydb::Query(
+            "DECLARE $token_hash AS Utf8; DECLARE $user_id AS Utf8; "
+            "DECLARE $session_id AS Utf8; DECLARE $created_at AS Timestamp; "
+            "DECLARE $expires_at AS Timestamp; "
+            "UPSERT INTO `auth_refresh_sessions` "
+            "(token_hash, user_id, session_id, created_at, expires_at) "
+            "VALUES ($token_hash, $user_id, $session_id, $created_at, $expires_at)"),
+        "$token_hash", userver::ydb::Utf8{std::string(token_hash)}, "$user_id",
+        userver::ydb::Utf8{std::string(user_id)}, "$session_id",
+        userver::ydb::Utf8{std::string(session_id)}, "$created_at", now,
+        "$expires_at", expires_at);
+    return userver::ydb::TxAction::kCommit;
+  });
+}
+
+AuthServiceComponent::Account AuthServiceComponent::FindAccountByEmail(
     std::string_view email) const {
-  const auto it = accounts_by_email_.find(std::string(email));
-  if (it == accounts_by_email_.end()) {
+  auto response = table_client_->ExecuteDataQuery(
+      userver::ydb::Query(
+          "DECLARE $email AS Utf8; SELECT id, email, password_salt, password_hash "
+          "FROM `auth_users` WHERE email = $email"),
+      "$email", userver::ydb::Utf8{std::string(email)});
+  if (response.GetCursorCount() == 0) {
     throw AuthException(AuthError::kUnauthorized, "invalid credentials");
   }
-  return it->second;
+  auto cursor = response.GetCursor(0);
+  if (cursor.empty()) {
+    throw AuthException(AuthError::kUnauthorized, "invalid credentials");
+  }
+  auto row = cursor.GetFirstRow();
+  const auto id = row.Get<std::optional<userver::ydb::Utf8>>("id").value().GetUnderlying();
+  const auto stored_email = row.Get<std::optional<userver::ydb::Utf8>>("email").value().GetUnderlying();
+  const auto salt = row.Get<std::optional<userver::ydb::Utf8>>("password_salt").value().GetUnderlying();
+  const auto password_hash = row.Get<std::optional<userver::ydb::Utf8>>("password_hash").value().GetUnderlying();
+  return Account{
+      .user = {.id = std::string(id), .email = std::string(stored_email)},
+      .salt = std::string(salt),
+      .password_hash = std::string(password_hash),
+  };
 }
 
-const AuthServiceComponent::Account& AuthServiceComponent::FindAccountById(
+AuthServiceComponent::Account AuthServiceComponent::FindAccountById(
     std::string_view id) const {
-  const auto it = accounts_by_id_.find(std::string(id));
-  if (it == accounts_by_id_.end()) {
+  auto response = table_client_->ExecuteDataQuery(
+      userver::ydb::Query(
+          "DECLARE $id AS Utf8; SELECT id, email, password_salt, password_hash "
+          "FROM `auth_users` WHERE id = $id"),
+      "$id", userver::ydb::Utf8{std::string(id)});
+  if (response.GetCursorCount() == 0) {
     throw AuthException(AuthError::kUnauthorized, "invalid session");
   }
-  return it->second;
-}
-
-AuthTokens AuthServiceComponent::Register(std::string_view email,
-                                          std::string_view password) {
-  if (email.empty() || password.size() < 12) {
-    throw AuthException(AuthError::kInvalid, "invalid registration data");
+  auto cursor = response.GetCursor(0);
+  if (cursor.empty()) {
+    throw AuthException(AuthError::kUnauthorized, "invalid session");
   }
-  std::lock_guard lock(mutex_);
-  if (accounts_by_email_.contains(std::string(email))) {
-    throw AuthException(AuthError::kConflict, "user already exists");
-  }
-
-  Account account{
-      .user = {.id = NewOpaqueToken().substr(0, 16), .email = std::string(email)},
-      .salt = NewOpaqueToken(),
-      .password_hash = {},
+  auto row = cursor.GetFirstRow();
+  const auto account_id = row.Get<std::optional<userver::ydb::Utf8>>("id").value().GetUnderlying();
+  const auto stored_email = row.Get<std::optional<userver::ydb::Utf8>>("email").value().GetUnderlying();
+  const auto salt = row.Get<std::optional<userver::ydb::Utf8>>("password_salt").value().GetUnderlying();
+  const auto password_hash = row.Get<std::optional<userver::ydb::Utf8>>("password_hash").value().GetUnderlying();
+  return Account{
+      .user = {.id = std::string(account_id), .email = std::string(stored_email)},
+      .salt = std::string(salt),
+      .password_hash = std::string(password_hash),
   };
-  account.password_hash = HashPassword(password, account.salt);
-  accounts_by_id_.emplace(account.user.id, account);
-  accounts_by_email_.emplace(account.user.email, account);
-  return IssueTokens(account);
 }
 
 AuthTokens AuthServiceComponent::IssueTokens(const Account& account) {
@@ -142,15 +216,38 @@ AuthTokens AuthServiceComponent::IssueTokens(const Account& account) {
           .set_expires_at(now + std::chrono::minutes(15))
           .set_id(NewOpaqueToken().substr(0, 32))
           .set_payload_claim("sid", jwt::claim(session_id))
-          .sign(jwt::algorithm::rs256("", private_key_));
-  refresh_to_user_[refresh_token] = account.user.id;
+          .set_payload_claim("email", jwt::claim(account.user.email))
+          .sign(jwt::algorithm::rs256(public_key_, private_key_));
+  StoreRefreshToken(HashToken(refresh_token), account.user.id, session_id);
   return AuthTokens{account.user, access_token, refresh_token, 900};
 }
 
+AuthTokens AuthServiceComponent::Register(std::string_view email,
+                                           std::string_view password) {
+  if (email.empty() || password.size() < 12) {
+    throw AuthException(AuthError::kInvalid, "invalid registration data");
+  }
+  try {
+    static_cast<void>(FindAccountByEmail(email));
+    throw AuthException(AuthError::kConflict, "user already exists");
+  } catch (const AuthException& error) {
+    if (error.error() != AuthError::kUnauthorized) {
+      throw;
+    }
+  }
+  Account account{
+      .user = {.id = NewOpaqueToken().substr(0, 16), .email = std::string(email)},
+      .salt = NewOpaqueToken(),
+      .password_hash = {},
+  };
+  account.password_hash = HashPassword(password, account.salt);
+  StoreAccount(account);
+  return IssueTokens(account);
+}
+
 AuthTokens AuthServiceComponent::Login(std::string_view email,
-                                       std::string_view password) {
-  std::lock_guard lock(mutex_);
-  const auto& account = FindAccountByEmail(email);
+                                        std::string_view password) {
+  const auto account = FindAccountByEmail(email);
   if (HashPassword(password, account.salt) != account.password_hash) {
     throw AuthException(AuthError::kUnauthorized, "invalid credentials");
   }
@@ -158,33 +255,63 @@ AuthTokens AuthServiceComponent::Login(std::string_view email,
 }
 
 AuthTokens AuthServiceComponent::Refresh(std::string_view refresh_token) {
-  std::lock_guard lock(mutex_);
-  const auto it = refresh_to_user_.find(std::string(refresh_token));
-  if (it == refresh_to_user_.end()) {
+  const auto token_hash = HashToken(refresh_token);
+  auto response = table_client_->ExecuteDataQuery(
+      userver::ydb::Query(
+          "DECLARE $token_hash AS Utf8; SELECT user_id, expires_at "
+          "FROM `auth_refresh_sessions` WHERE token_hash = $token_hash"),
+      "$token_hash", userver::ydb::Utf8{token_hash});
+  if (response.GetCursorCount() == 0) {
     throw AuthException(AuthError::kUnauthorized, "invalid refresh token");
   }
-  const auto& account = FindAccountById(it->second);
-  refresh_to_user_.erase(it);
+  auto cursor = response.GetCursor(0);
+  if (cursor.empty()) {
+    throw AuthException(AuthError::kUnauthorized, "invalid refresh token");
+  }
+  auto row = cursor.GetFirstRow();
+  if (row.Get<std::optional<userver::ydb::Timestamp>>("expires_at").value() <=
+      std::chrono::system_clock::now()) {
+    throw AuthException(AuthError::kUnauthorized, "expired refresh token");
+  }
+  const auto account = FindAccountById(
+      row.Get<std::optional<userver::ydb::Utf8>>("user_id").value().GetUnderlying());
+  table_client_->ExecuteDataQuery(
+      userver::ydb::Query(
+          "DECLARE $token_hash AS Utf8; DELETE FROM `auth_refresh_sessions` "
+          "WHERE token_hash = $token_hash"),
+      "$token_hash", userver::ydb::Utf8{token_hash});
   return IssueTokens(account);
 }
 
 void AuthServiceComponent::Logout(std::string_view refresh_token) {
-  std::lock_guard lock(mutex_);
-  if (refresh_to_user_.erase(std::string(refresh_token)) == 0) {
+  const auto token_hash = HashToken(refresh_token);
+  auto response = table_client_->ExecuteDataQuery(
+      userver::ydb::Query(
+          "DECLARE $token_hash AS Utf8; SELECT token_hash "
+          "FROM `auth_refresh_sessions` WHERE token_hash = $token_hash"),
+      "$token_hash", userver::ydb::Utf8{token_hash});
+  if (response.GetCursorCount() == 0) {
     throw AuthException(AuthError::kUnauthorized, "invalid refresh token");
   }
+  table_client_->ExecuteDataQuery(
+      userver::ydb::Query(
+          "DECLARE $token_hash AS Utf8; DELETE FROM `auth_refresh_sessions` "
+          "WHERE token_hash = $token_hash"),
+      "$token_hash", userver::ydb::Utf8{token_hash});
 }
 
 UserRecord AuthServiceComponent::GetUserFromAccessToken(
     std::string_view access_token) {
   const auto decoded = jwt::decode(std::string(access_token));
   jwt::verify()
-      .allow_algorithm(jwt::algorithm::rs256(private_key_, ""))
+      .allow_algorithm(jwt::algorithm::rs256(public_key_))
       .with_issuer(issuer_)
       .with_audience(audience_)
       .verify(decoded);
-  std::lock_guard lock(mutex_);
-  return FindAccountById(decoded.get_subject()).user;
+  return UserRecord{
+      .id = decoded.get_subject(),
+      .email = decoded.get_payload_claim("email").as_string(),
+  };
 }
 
 }  // namespace auth_service
