@@ -86,8 +86,12 @@ paths:
       tags: [session]
       operationId: logout
       summary: Revoke the current refresh session
-      security:
-        - bearerAuth: []
+      parameters:
+        - in: header
+          name: Authorization
+          required: true
+          schema:
+            type: string
       requestBody:
         required: true
         content:
@@ -107,8 +111,12 @@ paths:
       tags: [identity]
       operationId: getCurrentUser
       summary: Return the authenticated user
-      security:
-        - bearerAuth: []
+      parameters:
+        - in: header
+          name: Authorization
+          required: true
+          schema:
+            type: string
       responses:
         "200":
           description: Current user
@@ -154,12 +162,12 @@ components:
       properties:
         email:
           type: string
-          format: email
+          description: User email address.
           minLength: 3
           maxLength: 320
         password:
           type: string
-          format: password
+          description: Password; never logged or returned.
           minLength: 12
           maxLength: 256
 
@@ -170,12 +178,12 @@ components:
       properties:
         email:
           type: string
-          format: email
+          description: User email address.
           minLength: 3
           maxLength: 320
         password:
           type: string
-          format: password
+          description: Password; never logged or returned.
           minLength: 1
           maxLength: 256
 
@@ -188,7 +196,6 @@ components:
           type: string
           minLength: 32
           maxLength: 512
-          writeOnly: true
 
     LogoutRequest:
       type: object
@@ -199,7 +206,6 @@ components:
           type: string
           minLength: 32
           maxLength: 512
-          writeOnly: true
 
     AuthResponse:
       type: object
@@ -209,11 +215,9 @@ components:
         access_token:
           type: string
           description: Short-lived RS256-signed JWT.
-          readOnly: true
         refresh_token:
           type: string
           description: Opaque refresh token. Never log or persist the plaintext value.
-          readOnly: true
         token_type:
           type: string
           enum: [Bearer]
@@ -236,7 +240,7 @@ components:
           maxLength: 128
         email:
           type: string
-          format: email
+          description: User email address.
 
     ErrorResponse:
       type: object
@@ -253,4 +257,3 @@ components:
           maxLength: 512
         request_id:
           type: string
-          readOnly: true

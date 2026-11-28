@@ -1,0 +1,6 @@
+auth-private-key: ""
+auth-issuer: athena-auth
+auth-audience: athena-gateway
+server-port: 8090
+logger-level: info
+is-testing: true

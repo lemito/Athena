@@ -81,6 +81,5 @@ index 8f90521a9..6ca0d7a4e 100644
  type: object
  description: chaotic-openapi generated handler
  additionalProperties: false
-+properties: {}
  )";
          if constexpr (BearerEnabled) {

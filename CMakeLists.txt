@@ -23,3 +23,4 @@ add_subdirectory(library/cpp)
 # Services
 add_subdirectory(services/gateway)
 add_subdirectory(services/link_short)
+add_subdirectory(services/auth)
