@@ -3,3 +3,5 @@ cmake-build-*
 .cache
 compile_commands.json
 CMakeFiles
+
+third_party/

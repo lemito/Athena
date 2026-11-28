@@ -17,7 +17,8 @@ class View final {
       USERVER_NAMESPACE::chaotic::openapi::server::dependencies::ForHandler<
           HandlerTag>;
 
-  static Response Handle(Request&& request, Deps&& deps);
+  static Response Handle(Request&& request, Deps&& deps,
+                         userver::server::request::RequestContext& context);
 
   /* Uncomment, if you want to define a custom logging for request/response
   body.

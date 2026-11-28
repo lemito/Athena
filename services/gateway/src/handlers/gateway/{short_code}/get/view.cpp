@@ -7,7 +7,9 @@
 
 namespace handlers::gateway::short_code::get {
 
-Response View::Handle(Request&& request, Deps&& deps) {
+Response View::Handle(Request&& request, Deps&& deps,
+                      userver::server::request::RequestContext& context) {
+  (void)context;
   auto& client = deps[::gateway::kGatewayDep];
 
   const ::clients::gateway::short_code::get::Request client_request{
@@ -17,7 +19,8 @@ Response View::Handle(Request&& request, Deps&& deps) {
 
   try {
     const auto response = client.ShortCodeGet(client_request);
-    return Response302{.body = {.long_link = response.body.long_link}};
+    (void)response;
+    return Response302{};
   } catch (const ::clients::gateway::short_code::get::Response404&) {
     throw Response404{};
   }

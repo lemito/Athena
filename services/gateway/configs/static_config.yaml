@@ -35,10 +35,6 @@ components_manager:
 
         gateway-client:
             base-url: $link-short-url
-            middlewares:
-                qos-test: {}
-
-        chaotic-client-middleware-qos-test: {}
 
         congestion-control:
 
@@ -67,6 +63,15 @@ components_manager:
             path: /hello  # Registering handler by URL '/hello'.
             method: GET,POST  # It will only reply to GET (HEAD) and POST requests.
             task_processor: main-task-processor  # Run it on CPU bound task processor
+
+        handler-links-post:
+            task_processor: main-task-processor
+
+        handler-links-short_code-delete:
+            task_processor: main-task-processor
+
+        handler-short_code-get:
+            task_processor: main-task-processor
 
         grpc-server:
             # The single listening port for incoming RPCs

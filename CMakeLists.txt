@@ -1,8 +1,10 @@
 cmake_minimum_required(VERSION 3.22)
-project(my_monorepo CXX)
+project(Athena CXX)
 
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/services/link_short/cmake")
-include(services/link_short/cmake/DownloadUserver.cmake)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/DownloadUserver.cmake)
 
 set(USERVER_FEATURE_CHAOTIC_EXPERIMENTAL ON CACHE BOOL "Enable chaotic openapi" FORCE)
 set(USERVER_FEATURE_GRPC ON CACHE BOOL "Enable grpc" FORCE)

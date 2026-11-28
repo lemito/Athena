@@ -10,7 +10,9 @@
 
 namespace handlers::gateway::links::post {
 
-Response View::Handle(Request&& request, Deps&& deps) {
+Response View::Handle(Request&& request, Deps&& deps,
+                      userver::server::request::RequestContext& context) {
+  (void)context;
   auto& client = deps[::gateway::kGatewayDep];
 
   const ::clients::gateway::links::post::Request client_request{

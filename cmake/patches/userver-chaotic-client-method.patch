@@ -1,0 +1,12 @@
+diff --git a/chaotic-openapi/chaotic_openapi/back/cpp/client/templates/client_impl.cpp.jinja b/chaotic-openapi/chaotic_openapi/back/cpp/client/templates/client_impl.cpp.jinja
+index c770ba6b5..b5ba8d486 100644
+--- a/chaotic-openapi/chaotic_openapi/back/cpp/client/templates/client_impl.cpp.jinja
++++ b/chaotic-openapi/chaotic_openapi/back/cpp/client/templates/client_impl.cpp.jinja
+@@ -36,6 +36,7 @@ ClientImpl::ClientImpl(
+           const USERVER_NAMESPACE::chaotic::openapi::client::CommandControl& command_control
+       ) {
+         auto r = http_client_.CreateRequest();
++        r.set_custom_http_request_method("{{ op.method }}");
+         r.SetUrlTemplate("{{ op.path }}");
+         {% if op.expected_status_codes is not none %}
+             r.SetExpectedStatusCodes({ {% for code in op.expected_status_codes %}static_cast<USERVER_NAMESPACE::http::StatusCode>({{ code }}){{ ', ' if not loop.last }}{% endfor %} });

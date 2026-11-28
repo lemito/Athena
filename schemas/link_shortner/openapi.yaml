@@ -75,10 +75,6 @@ paths:
       responses:
         "302":
           description: Redirect
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/FollowLinkResponse'
         "404":
           description: Link not found
 

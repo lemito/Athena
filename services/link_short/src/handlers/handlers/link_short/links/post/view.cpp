@@ -2,7 +2,7 @@
 
 #include <chrono>
 
-#include <library/cpp/snowflakeId_generator/gen.hpp>
+#include <library/cpp/snowflake_id_generator/gen.hpp>
 
 #include "components/link_repository/LinkRepository.hpp"
 #include "fmt/format.h"
@@ -12,7 +12,9 @@
 
 namespace handlers::link_short::links::post {
 
-Response View::Handle(Request&& request, Deps&& deps) {
+Response View::Handle(Request&& request, Deps&& deps,
+                      userver::server::request::RequestContext& context) {
+  (void)context;
   std::string_view userId = request.x_user_id;
   if (userId.empty()) {
     throw Response401{};

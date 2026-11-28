@@ -2,6 +2,7 @@
 #include <userver/clients/http/component_list.hpp>
 #include <userver/components/component.hpp>
 #include <userver/components/component_list.hpp>
+#include <userver/components/container.hpp>
 #include <userver/components/minimal_server_component_list.hpp>
 #include <userver/congestion_control/component.hpp>
 #include <userver/server/handlers/ping.hpp>
@@ -14,9 +15,6 @@
 #include <hello_grpc.hpp>
 
 #include <clients/gateway/component.hpp>
-#include <clients/gateway/qos.hpp>
-
-#include <userver/chaotic/openapi/middlewares/qos_middleware.hpp>
 
 #include <handlers/gateway/chaotic_handlers_list.hpp>
 
@@ -62,10 +60,9 @@ int main(int argc, char* argv[]) {
           .Append<gateway::HelloGrpc>()
 
           .Append<::clients::gateway::Component>()
-          .Append<userver::chaotic::openapi::QosMiddlewareFactory<
-              ::clients::gateway::kQosConfig>>(
-              "chaotic-client-middleware-qos-test")
           .Append<gateway::GatewayComponent>()
+          .Append<userver::components::Container<
+              userver::chaotic::openapi::server::dependencies::Factories>>()
           .AppendComponentList(::handlers::gateway::ChaoticHandlersList());
 
   return userver::utils::DaemonMain(argc, argv, component_list);

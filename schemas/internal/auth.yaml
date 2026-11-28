@@ -1,0 +1,127 @@
+components:
+  schemas:
+    Principal:
+      type: object
+      additionalProperties: false
+      required: [user_id, issuer, audience, session_id, scopes]
+      properties:
+        user_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        issuer:
+          type: string
+          minLength: 1
+          maxLength: 256
+        audience:
+          type: string
+          minLength: 1
+          maxLength: 256
+        session_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        scopes:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+
+    IdentityContext:
+      type: object
+      additionalProperties: false
+      required: [principal, service_audience, authenticated_at]
+      properties:
+        principal:
+          $ref: '#/components/schemas/Principal'
+        service_audience:
+          type: string
+          minLength: 1
+          maxLength: 256
+        authenticated_at:
+          type: string
+          format: date-time
+
+    AccessTokenClaims:
+      type: object
+      additionalProperties: false
+      required: [iss, sub, aud, iat, exp, jti, sid]
+      properties:
+        iss:
+          type: string
+          description: Expected token issuer.
+        sub:
+          type: string
+          description: Stable user identifier.
+        aud:
+          type: string
+          description: Service audience.
+        iat:
+          type: integer
+          format: int64
+        exp:
+          type: integer
+          format: int64
+        jti:
+          type: string
+          description: Unique access-token identifier.
+        sid:
+          type: string
+          description: Refresh-session identifier.
+        scope:
+          type: string
+          description: Space-separated OAuth-style scopes.
+
+    VerificationPolicy:
+      type: object
+      additionalProperties: false
+      required: [issuer, audience, algorithms]
+      properties:
+        issuer:
+          type: string
+          minLength: 1
+          maxLength: 256
+        audience:
+          type: string
+          minLength: 1
+          maxLength: 256
+        algorithms:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            enum: [RS256]
+        required_scopes:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+
+    ServiceAuthorizationRequirement:
+      type: object
+      additionalProperties: false
+      required: [service, scopes]
+      properties:
+        service:
+          type: string
+          minLength: 1
+          maxLength: 128
+        scopes:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+
+  securitySchemes:
+    internalIdentity:
+      type: apiKey
+      in: header
+      name: x-athena-identity
+      description: Internal trusted identity metadata, never accepted from public clients.

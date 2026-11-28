@@ -9,7 +9,9 @@
 
 namespace handlers::gateway::links_short_code::delete_ {
 
-Response View::Handle(Request&& request, Deps&& deps) {
+Response View::Handle(Request&& request, Deps&& deps,
+                      userver::server::request::RequestContext& context) {
+  (void)context;
   auto& client = deps[::gateway::kGatewayDep];
 
   const ::clients::gateway::links_short_code::delete_::Request client_request{

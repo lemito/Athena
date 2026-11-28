@@ -1,10 +1,12 @@
 import logging
+import shutil
 import time
 
 import pytest
 import yaml as _yaml
 
 from pytest_userver.plugins.ydb import client as ydb_client_helper
+from pytest_userver.plugins.ydb.ydbsupport import _ydb_migrate
 
 import ydb as ydb_native
 
@@ -77,4 +79,28 @@ def _ydb_prepare(
             ydb_client_helper.create_table(_ydb_client, table_schema)
             _ydb_state.tables.append(table_schema['path'])
 
+    if shutil.which(str(goose_binary_path)):
+        _ydb_migrate(ydb_service_settings, ydb_migration_dir, goose_binary_path)
+    else:
+        links_path = f'/{ydb_service_settings.database}/links'
+        try:
+            _ydb_client.session.drop_table(links_path)
+        except Exception:
+            pass
+        _ydb_client.session.create_table(
+            links_path,
+            ydb_native.TableDescription()
+            .with_primary_key('id')
+            .with_columns(
+                ydb_native.Column('id', ydb_native.OptionalType(ydb_native.PrimitiveType.Utf8)),
+                ydb_native.Column('long_url', ydb_native.OptionalType(ydb_native.PrimitiveType.Utf8)),
+                ydb_native.Column('short_code', ydb_native.OptionalType(ydb_native.PrimitiveType.Utf8)),
+                ydb_native.Column('owner_id', ydb_native.OptionalType(ydb_native.PrimitiveType.Utf8)),
+                ydb_native.Column('created_at', ydb_native.OptionalType(ydb_native.PrimitiveType.Timestamp)),
+            )
+            .with_indexes(
+                ydb_native.TableIndex('short_code_index').with_index_columns('short_code'),
+            ),
+        )
+        _ydb_state.tables.append('links')
     _ydb_state.init = True

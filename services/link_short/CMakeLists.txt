@@ -13,7 +13,9 @@ add_library(
     src/components/link_repository/LinkRepository.cpp
 )
 
-file(GLOB_RECURSE SCHEMAS "${CMAKE_SOURCE_DIR}/schemas/*.yaml")
+set(SCHEMAS
+    "${CMAKE_SOURCE_DIR}/schemas/link_shortner/openapi.yaml"
+)
 userver_target_generate_openapi_handlers(
     ${PROJECT_NAME}-chgen-handlers
     NAME link_short
@@ -23,7 +25,7 @@ userver_target_generate_openapi_handlers(
 )
 target_link_libraries(${PROJECT_NAME}-chgen-handlers userver::ydb)
 target_include_directories(${PROJECT_NAME}-chgen-handlers PUBLIC ${CMAKE_SOURCE_DIR})
-target_link_libraries(${PROJECT_NAME}_objs PUBLIC ${PROJECT_NAME}-chgen-handlers snowflakeId_generator)
+target_link_libraries(${PROJECT_NAME}_objs PUBLIC ${PROJECT_NAME}-chgen-handlers snowflake_id_generator)
 
 target_link_libraries(
     ${PROJECT_NAME}_objs

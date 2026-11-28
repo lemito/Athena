@@ -55,7 +55,7 @@ components_manager:
 
         http-client:
         http-client-core:
-            load-enabled: $is_testing
+            load-enabled: $is-testing
             fs-task-processor: fs-task-processor
 
         dns-client:
@@ -73,3 +73,12 @@ components_manager:
             task_processor: main-task-processor
             throttling_enabled: false
             url_trailing_slash: strict-match
+
+        handler-links-post:
+            task_processor: main-task-processor
+
+        handler-links-short_code-delete:
+            task_processor: main-task-processor
+
+        handler-short_code-get:
+            task_processor: main-task-processor

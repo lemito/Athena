@@ -2,6 +2,7 @@
 #include <userver/clients/http/component_list.hpp>
 #include <userver/components/component.hpp>
 #include <userver/components/component_list.hpp>
+#include <userver/components/container.hpp>
 #include <userver/components/minimal_server_component_list.hpp>
 #include <userver/congestion_control/component.hpp>
 #include <userver/server/handlers/ping.hpp>
@@ -55,6 +56,8 @@ int main(int argc, char* argv[]) {
           .Append<userver::ydb::YdbComponent>()
           .Append<link_shortener::LinkRepository>()
           .Append<link_shortener::LinkServiceComponent>()
+          .Append<userver::components::Container<
+              userver::chaotic::openapi::server::dependencies::Factories>>()
           .AppendComponentList(handlers::link_short::ChaoticHandlersList());
 
   return userver::utils::DaemonMain(argc, argv, component_list);

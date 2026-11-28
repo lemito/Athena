@@ -22,7 +22,9 @@ target_link_libraries(
 userver_add_grpc_library(${PROJECT_NAME}_proto PROTOS handlers/hello.proto)
 target_link_libraries(${PROJECT_NAME}_objs PUBLIC ${PROJECT_NAME}_proto)
 
-file(GLOB_RECURSE SCHEMAS "${CMAKE_SOURCE_DIR}/schemas/*.yaml")
+set(SCHEMAS
+    "${CMAKE_SOURCE_DIR}/schemas/link_shortner/openapi.yaml"
+)
 
 userver_target_generate_openapi_client(
     ${PROJECT_NAME}-chgen-client
