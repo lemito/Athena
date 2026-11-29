@@ -1,6 +1,8 @@
-add_library(athena_events INTERFACE)
+add_library(athena_events
+    kafka_event_publisher.cpp
+)
 target_include_directories(athena_events INTERFACE ${CMAKE_SOURCE_DIR})
-target_link_libraries(athena_events INTERFACE userver::core)
+target_link_libraries(athena_events PUBLIC userver::kafka)
 
 add_executable(athena_events_tests event_publisher_test.cpp)
 target_link_libraries(athena_events_tests PRIVATE athena_events userver::utest)
