@@ -74,7 +74,7 @@ def _ydb_wait_ready(_ydb_client, ydb_service_settings):
 
 @pytest.fixture(scope='session')
 def _ydb_prepare(_ydb_wait_ready, _ydb_client, _ydb_state):
-    for table in ('auth_refresh_sessions', 'auth_users'):
+    for table in ('auth_outbox', 'auth_refresh_sessions', 'auth_users'):
         ydb_client_helper.drop_table(_ydb_client, table)
 
     ydb_client_helper.create_table(
@@ -113,8 +113,27 @@ def _ydb_prepare(_ydb_wait_ready, _ydb_client, _ydb_state):
             ],
         },
     )
+    ydb_client_helper.create_table(
+        _ydb_client,
+        {
+            'path': 'auth_outbox',
+            'primary_key': ['event_id'],
+            'schema': [
+                {'name': 'event_id', 'type': 'Utf8'},
+                {'name': 'event_type', 'type': 'Utf8'},
+                {'name': 'event_version', 'type': 'Uint32'},
+                {'name': 'aggregate_id', 'type': 'Utf8'},
+                {'name': 'payload', 'type': 'Utf8'},
+                {'name': 'occurred_at', 'type': 'Timestamp'},
+                {'name': 'published_at', 'type': 'Timestamp', 'nullable': True},
+            ],
+            'indexes': [
+                {'name': 'pending_index', 'index_columns': ['published_at']},
+            ],
+        },
+    )
     _ydb_state.init = True
-    _ydb_state.tables.extend(['auth_users', 'auth_refresh_sessions'])
+    _ydb_state.tables.extend(['auth_users', 'auth_refresh_sessions', 'auth_outbox'])
 
 
 @pytest.fixture(scope='session', autouse=True)

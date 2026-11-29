@@ -13,6 +13,7 @@
 
 #include <userver/components/component_context.hpp>
 #include <userver/components/container.hpp>
+#include <userver/formats/json/value_builder.hpp>
 #include <userver/ydb/query.hpp>
 #include <userver/ydb/types.hpp>
 #include <userver/yaml_config/merge_schemas.hpp>
@@ -113,6 +114,11 @@ std::string AuthServiceComponent::NewOpaqueToken() const { return NewRandomHex(3
 
 void AuthServiceComponent::StoreAccount(const Account& account) {
   const auto now = std::chrono::system_clock::now();
+  const auto event_id = NewOpaqueToken();
+  userver::formats::json::ValueBuilder payload;
+  payload["user_id"] = account.user.id;
+  payload["email"] = account.user.email;
+  const auto payload_json = userver::formats::json::ToString(payload.ExtractValue());
   table_client_->RetryTx("create_auth_user", {}, [&](userver::ydb::TxActor& tx) {
     tx.Execute(
         userver::ydb::Query(
@@ -125,6 +131,19 @@ void AuthServiceComponent::StoreAccount(const Account& account) {
         userver::ydb::Utf8{account.user.email}, "$password_salt",
         userver::ydb::Utf8{account.salt}, "$password_hash",
         userver::ydb::Utf8{account.password_hash}, "$created_at", now);
+    tx.Execute(
+        userver::ydb::Query(
+            "DECLARE $event_id AS Utf8; DECLARE $event_type AS Utf8; "
+            "DECLARE $event_version AS Uint32; DECLARE $aggregate_id AS Utf8; "
+            "DECLARE $payload AS Utf8; DECLARE $occurred_at AS Timestamp; "
+            "UPSERT INTO `auth_outbox` "
+            "(event_id, event_type, event_version, aggregate_id, payload, occurred_at) "
+            "VALUES ($event_id, $event_type, $event_version, $aggregate_id, $payload, $occurred_at)"),
+        "$event_id", userver::ydb::Utf8{event_id}, "$event_type",
+        userver::ydb::Utf8{"auth.user-registered"}, "$event_version",
+        std::uint32_t{1}, "$aggregate_id",
+        userver::ydb::Utf8{account.user.id}, "$payload",
+        userver::ydb::Utf8{std::string(payload_json)}, "$occurred_at", now);
     return userver::ydb::TxAction::kCommit;
   });
 }
