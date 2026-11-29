@@ -2,6 +2,7 @@
 userver_setup_environment()
 
 add_subdirectory(snowflake_id_generator)
+add_subdirectory(events)
 
 add_library(athena_auth auth/bearer_token.cpp auth/token_verifier.cpp)
 target_include_directories(athena_auth PUBLIC ${CMAKE_SOURCE_DIR})
