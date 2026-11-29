@@ -65,12 +65,13 @@ class AuthServiceComponent final : public userver::components::ComponentBase {
   std::string HashPassword(std::string_view password, std::string_view salt) const;
   std::string HashToken(std::string_view token) const;
   std::string NewOpaqueToken() const;
-  AuthTokens IssueTokens(const Account& account);
+  AuthTokens IssueTokens(const Account& account, std::string_view family_id = {});
   Account FindAccountByEmail(std::string_view email) const;
   Account FindAccountById(std::string_view id) const;
   void StoreAccount(const Account& account);
   void StoreRefreshToken(std::string_view token_hash, std::string_view user_id,
-                         std::string_view session_id);
+                         std::string_view session_id, std::string_view family_id);
+  void RevokeFamily(std::string_view family_id);
 
   std::shared_ptr<userver::ydb::TableClient> table_client_;
   std::string private_key_;

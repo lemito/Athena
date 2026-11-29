@@ -77,6 +77,12 @@ async def test_refresh_rotates_and_rejects_replay(service_client):
     )
     assert response.status == 401
 
+    response = await service_client.post(
+        '/auth/refresh',
+        json={'refresh_token': rotated['refresh_token']},
+    )
+    assert response.status == 401
+
 
 async def test_logout_revokes_refresh_token(service_client):
     _, tokens = await _register(service_client)

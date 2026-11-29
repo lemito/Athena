@@ -103,8 +103,10 @@ def _ydb_prepare(_ydb_wait_ready, _ydb_client, _ydb_state):
                 {'name': 'token_hash', 'type': 'Utf8'},
                 {'name': 'user_id', 'type': 'Utf8'},
                 {'name': 'session_id', 'type': 'Utf8'},
+                {'name': 'family_id', 'type': 'Utf8'},
                 {'name': 'created_at', 'type': 'Timestamp'},
                 {'name': 'expires_at', 'type': 'Timestamp'},
+                {'name': 'revoked', 'type': 'Bool'},
             ],
             'indexes': [
                 {'name': 'user_id_index', 'index_columns': ['user_id']},

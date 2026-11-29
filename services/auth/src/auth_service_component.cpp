@@ -131,7 +131,8 @@ void AuthServiceComponent::StoreAccount(const Account& account) {
 
 void AuthServiceComponent::StoreRefreshToken(std::string_view token_hash,
                                              std::string_view user_id,
-                                             std::string_view session_id) {
+                                             std::string_view session_id,
+                                             std::string_view family_id) {
   const auto now = std::chrono::system_clock::now();
   const auto expires_at = now + kRefreshLifetime;
   table_client_->RetryTx("store_refresh_session", {}, [&](userver::ydb::TxActor& tx) {
@@ -139,14 +140,16 @@ void AuthServiceComponent::StoreRefreshToken(std::string_view token_hash,
         userver::ydb::Query(
             "DECLARE $token_hash AS Utf8; DECLARE $user_id AS Utf8; "
             "DECLARE $session_id AS Utf8; DECLARE $created_at AS Timestamp; "
-            "DECLARE $expires_at AS Timestamp; "
+            "DECLARE $family_id AS Utf8; DECLARE $expires_at AS Timestamp; "
+            "DECLARE $revoked AS Bool; "
             "UPSERT INTO `auth_refresh_sessions` "
-            "(token_hash, user_id, session_id, created_at, expires_at) "
-            "VALUES ($token_hash, $user_id, $session_id, $created_at, $expires_at)"),
+            "(token_hash, user_id, session_id, family_id, created_at, expires_at, revoked) "
+            "VALUES ($token_hash, $user_id, $session_id, $family_id, $created_at, $expires_at, $revoked)"),
         "$token_hash", userver::ydb::Utf8{std::string(token_hash)}, "$user_id",
         userver::ydb::Utf8{std::string(user_id)}, "$session_id",
         userver::ydb::Utf8{std::string(session_id)}, "$created_at", now,
-        "$expires_at", expires_at);
+        "$family_id", userver::ydb::Utf8{std::string(family_id)}, "$expires_at",
+        expires_at, "$revoked", false);
     return userver::ydb::TxAction::kCommit;
   });
 }
@@ -203,9 +206,12 @@ AuthServiceComponent::Account AuthServiceComponent::FindAccountById(
   };
 }
 
-AuthTokens AuthServiceComponent::IssueTokens(const Account& account) {
+AuthTokens AuthServiceComponent::IssueTokens(const Account& account,
+                                              std::string_view family_id) {
   const auto refresh_token = NewOpaqueToken();
   const auto session_id = NewOpaqueToken().substr(0, 32);
+  const auto token_family_id = family_id.empty() ? NewOpaqueToken().substr(0, 32)
+                                                 : std::string(family_id);
   const auto now = std::chrono::system_clock::now();
   const auto access_token =
       jwt::create()
@@ -218,7 +224,8 @@ AuthTokens AuthServiceComponent::IssueTokens(const Account& account) {
           .set_payload_claim("sid", jwt::claim(session_id))
           .set_payload_claim("email", jwt::claim(account.user.email))
           .sign(jwt::algorithm::rs256(public_key_, private_key_));
-  StoreRefreshToken(HashToken(refresh_token), account.user.id, session_id);
+  StoreRefreshToken(HashToken(refresh_token), account.user.id, session_id,
+                    token_family_id);
   return AuthTokens{account.user, access_token, refresh_token, 900};
 }
 
@@ -258,7 +265,7 @@ AuthTokens AuthServiceComponent::Refresh(std::string_view refresh_token) {
   const auto token_hash = HashToken(refresh_token);
   auto response = table_client_->ExecuteDataQuery(
       userver::ydb::Query(
-          "DECLARE $token_hash AS Utf8; SELECT user_id, expires_at "
+          "DECLARE $token_hash AS Utf8; SELECT user_id, family_id, revoked, expires_at "
           "FROM `auth_refresh_sessions` WHERE token_hash = $token_hash"),
       "$token_hash", userver::ydb::Utf8{token_hash});
   if (response.GetCursorCount() == 0) {
@@ -273,14 +280,34 @@ AuthTokens AuthServiceComponent::Refresh(std::string_view refresh_token) {
       std::chrono::system_clock::now()) {
     throw AuthException(AuthError::kUnauthorized, "expired refresh token");
   }
+  const auto revoked = row.Get<std::optional<bool>>("revoked").value_or(false);
+  const auto family_id_value =
+      row.Get<std::optional<userver::ydb::Utf8>>("family_id");
+  const auto family_id = family_id_value.has_value()
+                             ? family_id_value->GetUnderlying()
+                             : token_hash;
+  if (revoked) {
+    RevokeFamily(family_id);
+    throw AuthException(AuthError::kUnauthorized, "refresh token replayed");
+  }
   const auto account = FindAccountById(
       row.Get<std::optional<userver::ydb::Utf8>>("user_id").value().GetUnderlying());
   table_client_->ExecuteDataQuery(
       userver::ydb::Query(
-          "DECLARE $token_hash AS Utf8; DELETE FROM `auth_refresh_sessions` "
+          "DECLARE $token_hash AS Utf8; DECLARE $revoked AS Bool; "
+          "UPDATE `auth_refresh_sessions` SET revoked = $revoked "
           "WHERE token_hash = $token_hash"),
-      "$token_hash", userver::ydb::Utf8{token_hash});
-  return IssueTokens(account);
+      "$token_hash", userver::ydb::Utf8{token_hash}, "$revoked", true);
+  return IssueTokens(account, family_id);
+}
+
+void AuthServiceComponent::RevokeFamily(std::string_view family_id) {
+  table_client_->ExecuteDataQuery(
+      userver::ydb::Query(
+          "DECLARE $family_id AS Utf8; DECLARE $revoked AS Bool; "
+          "UPDATE `auth_refresh_sessions` SET revoked = $revoked "
+          "WHERE family_id = $family_id"),
+      "$family_id", userver::ydb::Utf8{std::string(family_id)}, "$revoked", true);
 }
 
 void AuthServiceComponent::Logout(std::string_view refresh_token) {
@@ -295,9 +322,10 @@ void AuthServiceComponent::Logout(std::string_view refresh_token) {
   }
   table_client_->ExecuteDataQuery(
       userver::ydb::Query(
-          "DECLARE $token_hash AS Utf8; DELETE FROM `auth_refresh_sessions` "
+          "DECLARE $token_hash AS Utf8; DECLARE $revoked AS Bool; "
+          "UPDATE `auth_refresh_sessions` SET revoked = $revoked "
           "WHERE token_hash = $token_hash"),
-      "$token_hash", userver::ydb::Utf8{token_hash});
+      "$token_hash", userver::ydb::Utf8{token_hash}, "$revoked", true);
 }
 
 UserRecord AuthServiceComponent::GetUserFromAccessToken(
