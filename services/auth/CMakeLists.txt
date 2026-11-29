@@ -7,8 +7,9 @@ include_directories(src)
 add_library(
     ${PROJECT_NAME}_objs OBJECT
     src/auth_service_component.cpp
+    src/auth_event_publisher.cpp
 )
-target_link_libraries(${PROJECT_NAME}_objs PUBLIC userver::core userver::ydb athena_auth)
+target_link_libraries(${PROJECT_NAME}_objs PUBLIC userver::core userver::ydb athena_auth athena_events)
 
 set(SCHEMAS
     "${CMAKE_SOURCE_DIR}/schemas/auth/openapi.yaml"
