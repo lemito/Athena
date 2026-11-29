@@ -66,12 +66,18 @@ components_manager:
 
         handler-links-post:
             task_processor: main-task-processor
+            bearer_auth:
+                checker_component: jwt
 
         handler-links-short_code-delete:
             task_processor: main-task-processor
+            bearer_auth:
+                checker_component: jwt
 
         handler-short_code-get:
             task_processor: main-task-processor
+            bearer_auth:
+                checker_component: jwt
 
         grpc-server:
             # The single listening port for incoming RPCs
@@ -83,4 +89,9 @@ components_manager:
 
         chaotic-openapi-factories: {}
 
-        gateway-service: {}
+        gateway-service:
+            public-key: $auth-public-key
+            issuer: $auth-issuer
+            audience: $auth-audience
+
+        jwt: {}

@@ -8,15 +8,16 @@
 #include <clients/gateway/responses.hpp>
 #include <handlers/gateway/links/post/handler.hpp>
 
+
 namespace handlers::gateway::links::post {
 
 Response View::Handle(Request&& request, Deps&& deps,
                       userver::server::request::RequestContext& context) {
-  (void)context;
   auto& client = deps[::gateway::kGatewayDep];
+  const auto user_id = ::gateway::GetAuthenticatedUserId(context);
 
   const ::clients::gateway::links::post::Request client_request{
-      .x_user_id = std::move(request.x_user_id),
+      .x_user_id = user_id,
       .body =
           ::clients::gateway::CreateLinkRequest{
               .original_link = std::move(request.body.original_link),

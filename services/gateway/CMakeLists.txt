@@ -12,18 +12,25 @@ add_library(
     src/hello.cpp
     src/hello_grpc.cpp
     src/gateway_components.cpp
+    src/auth_checker.cpp
 )
 target_link_libraries(
     ${PROJECT_NAME}_objs
     PUBLIC userver::core
            userver::grpc
+           athena_auth
 )
+target_include_directories(${PROJECT_NAME}_objs PUBLIC ${CMAKE_SOURCE_DIR})
 
 userver_add_grpc_library(${PROJECT_NAME}_proto PROTOS handlers/hello.proto)
 target_link_libraries(${PROJECT_NAME}_objs PUBLIC ${PROJECT_NAME}_proto)
 
 set(SCHEMAS
     "${CMAKE_SOURCE_DIR}/schemas/link_shortner/openapi.yaml"
+)
+
+set(GATEWAY_SCHEMA
+    "${CMAKE_SOURCE_DIR}/schemas/gateway/openapi.yaml"
 )
 
 userver_target_generate_openapi_client(
@@ -40,9 +47,10 @@ userver_target_generate_openapi_handlers(
     NAME gateway
     OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/src/handlers"
     SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    SCHEMAS ${SCHEMAS}
+    SCHEMAS ${GATEWAY_SCHEMA}
 )
 target_link_libraries(${PROJECT_NAME}-chgen-handlers ${PROJECT_NAME}-chgen-client)
+target_include_directories(${PROJECT_NAME}-chgen-handlers PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(${PROJECT_NAME}_objs PUBLIC ${PROJECT_NAME}-chgen-handlers)
 
 # The Service

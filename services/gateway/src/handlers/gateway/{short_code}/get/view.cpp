@@ -5,15 +5,16 @@
 #include <clients/gateway/requests.hpp>
 #include <clients/gateway/responses.hpp>
 
+
 namespace handlers::gateway::short_code::get {
 
 Response View::Handle(Request&& request, Deps&& deps,
                       userver::server::request::RequestContext& context) {
-  (void)context;
   auto& client = deps[::gateway::kGatewayDep];
+  const auto user_id = ::gateway::GetAuthenticatedUserId(context);
 
   const ::clients::gateway::short_code::get::Request client_request{
-      .x_user_id = std::move(request.x_user_id),
+      .x_user_id = user_id,
       .short_code = std::move(request.short_code),
   };
 

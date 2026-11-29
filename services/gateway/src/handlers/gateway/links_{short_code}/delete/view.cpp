@@ -7,15 +7,16 @@
 #include <utility>
 #include "handlers/gateway/links_{short_code}/delete/responses.hpp"
 
+
 namespace handlers::gateway::links_short_code::delete_ {
 
 Response View::Handle(Request&& request, Deps&& deps,
                       userver::server::request::RequestContext& context) {
-  (void)context;
   auto& client = deps[::gateway::kGatewayDep];
+  const auto user_id = ::gateway::GetAuthenticatedUserId(context);
 
   const ::clients::gateway::links_short_code::delete_::Request client_request{
-      .x_user_id = std::move(request.x_user_id),
+      .x_user_id = user_id,
       .short_code = std::move(request.short_code)};
 
   try {

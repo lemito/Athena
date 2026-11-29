@@ -23,6 +23,8 @@
 #include <userver/chaotic/openapi/server/dependencies.hpp>
 
 #include <gateway_components.hpp>
+#include <auth_checker.hpp>
+
 
 namespace {
 using namespace USERVER_NAMESPACE::chaotic::openapi::server::dependencies::impl;
@@ -61,6 +63,7 @@ int main(int argc, char* argv[]) {
 
           .Append<::clients::gateway::Component>()
           .Append<gateway::GatewayComponent>()
+          .Append<gateway::JwtBearerCheckerComponent>()
           .Append<userver::components::Container<
               userver::chaotic::openapi::server::dependencies::Factories>>()
           .AppendComponentList(::handlers::gateway::ChaoticHandlersList());
