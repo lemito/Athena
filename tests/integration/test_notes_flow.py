@@ -93,7 +93,14 @@ def test_native_notes_flow(tmp_path):
         found = call('POST', '/notes/search', 200, json={'query': 'пРИВЕТ мИР'}).json()
         assert found['notes'][0]['id'] == note['id']
         assert call('GET', '/notes?tag=missing', 200).json()['notes'] == []
-        call('PATCH', path, 200, json=dict(draft, title='Правка', version=1))
+        edited = dict(draft, title='Правка', body='Изменённый текст', tags=['личное'])
+        updated = call('PATCH', path, 200, json=dict(edited, version=1)).json()
+        assert updated['version'] == 2
+        assert updated['id'] == note['id'] and updated['created_at'] == note['created_at']
+        assert updated['updated_at'] >= note['updated_at']
+        for field in ('title', 'body', 'tags'):
+            assert updated[field] == edited[field]
+        assert call('GET', path, 200).json() == updated
         call('PATCH', path, 409, json=dict(draft, version=1))
         call('DELETE', path + '?version=1', 409)
         call('POST', '/notes', 400, json=dict(draft, body='я' * 32769))
@@ -126,7 +133,7 @@ def test_native_notes_flow(tmp_path):
         # A service restart preserves all content/versions in the real backend.
         processes[0].terminate(); processes[0].wait(timeout=15)
         start('bookkeeper', 18092)
-        assert call('GET', path, 200).json()['version'] == 2
+        assert call('GET', path, 200).json() == updated
         assert call('GET', '/ready', 200, direct=True).status_code == 200
         container = os.getenv('ATHENA_TEST_YT_CONTAINER')
         if container:
@@ -141,7 +148,7 @@ def test_native_notes_flow(tmp_path):
             while requests.get('http://127.0.0.1:18092/ready', timeout=5).status_code != 200:
                 assert time.monotonic() < deadline, 'YT did not recover after restart'
                 time.sleep(.5)
-            assert call('GET', path, 200).json()['version'] == 2
+            assert call('GET', path, 200).json() == updated
         call('DELETE', path + '?version=2', 204)
         call('GET', path, 404)
         call('DELETE', '/notes/' + second['id'] + '?version=1', 204)
