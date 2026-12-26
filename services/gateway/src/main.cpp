@@ -28,6 +28,7 @@
 #include <gateway_components.hpp>
 #include <auth_checker.hpp>
 #include <auth_proxy.hpp>
+#include <notes_proxy.hpp>
 #include <readiness.hpp>
 
 
@@ -56,6 +57,10 @@ int main(int argc, char* argv[]) {
           .Append<userver::components::Container<
               userver::chaotic::openapi::server::dependencies::Factories>>()
           .AppendComponentList(::handlers::gateway::ChaoticHandlersList());
+
+  for (const auto* name : {"handler-notes-get", "handler-notes-post", "handler-notes-id-get",
+       "handler-notes-id-patch", "handler-notes-id-delete", "handler-notes-search-post"})
+    component_list.Append<gateway::NotesProxy>(name);
 
   return userver::utils::DaemonMain(argc, argv, component_list);
 }

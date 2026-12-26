@@ -139,6 +139,205 @@ paths:
         "503":
           description: Redirect temporarily unavailable
 
+  /notes:
+    get:
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotesPage'
+        '400':
+          description: Invalid input
+        '401':
+          description: Invalid bearer
+        '404':
+          description: Note not found
+        '409':
+          description: Version conflict; preserve local draft
+        '503':
+          description: Storage unavailable; preserve local draft
+      parameters:
+      - in: query
+        name: tag
+        schema:
+          type: string
+          maxLength: 64
+      - in: query
+        name: limit
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 20
+      - in: query
+        name: cursor
+        schema:
+          type: string
+          maxLength: 512
+    post:
+      security:
+      - bearerAuth: []
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+        '400':
+          description: Invalid input
+        '401':
+          description: Invalid bearer
+        '404':
+          description: Note not found
+        '409':
+          description: Version conflict; preserve local draft
+        '503':
+          description: Storage unavailable; preserve local draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoteContent'
+  /notes/{id}:
+    get:
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+        '400':
+          description: Invalid input
+        '401':
+          description: Invalid bearer
+        '404':
+          description: Note not found
+        '409':
+          description: Version conflict; preserve local draft
+        '503':
+          description: Storage unavailable; preserve local draft
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+    patch:
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+        '400':
+          description: Invalid input
+        '401':
+          description: Invalid bearer
+        '404':
+          description: Note not found
+        '409':
+          description: Version conflict; preserve local draft
+        '503':
+          description: Storage unavailable; preserve local draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoteUpdate'
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+    delete:
+      security:
+      - bearerAuth: []
+      responses:
+        '204':
+          description: Success
+        '400':
+          description: Invalid input
+        '401':
+          description: Invalid bearer
+        '404':
+          description: Note not found
+        '409':
+          description: Version conflict; preserve local draft
+        '503':
+          description: Storage unavailable; preserve local draft
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: version
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          format: int64
+  /notes/search:
+    post:
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotesPage'
+        '400':
+          description: Invalid input
+        '401':
+          description: Invalid bearer
+        '404':
+          description: Note not found
+        '409':
+          description: Version conflict; preserve local draft
+        '503':
+          description: Storage unavailable; preserve local draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - query
+              properties:
+                query:
+                  type: string
+                  minLength: 1
+                  maxLength: 256
+                tag:
+                  type: string
+                  maxLength: 64
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 50
+                  default: 20
+                cursor:
+                  type: string
+                  maxLength: 512
 components:
   securitySchemes:
     bearerAuth:
@@ -147,6 +346,104 @@ components:
       bearerFormat: JWT
 
   schemas:
+    Note:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - title
+      - body
+      - tags
+      - created_at
+      - updated_at
+      - version
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+          maxLength: 200
+        body:
+          type: string
+          description: UTF-8 plain text, at most 65536 bytes
+        tags:
+          type: array
+          maxItems: 10
+          uniqueItems: true
+          items:
+            type: string
+            maxLength: 64
+        created_at:
+          type: integer
+          format: int64
+          description: UTC microseconds since epoch
+        updated_at:
+          type: integer
+          format: int64
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+    NoteContent:
+      type: object
+      additionalProperties: false
+      required:
+      - title
+      - body
+      - tags
+      properties:
+        title:
+          type: string
+          maxLength: 200
+        body:
+          type: string
+          description: UTF-8 plain text, at most 65536 bytes
+        tags:
+          type: array
+          maxItems: 10
+          uniqueItems: true
+          items:
+            type: string
+            maxLength: 64
+    NoteUpdate:
+      type: object
+      additionalProperties: false
+      required:
+      - title
+      - body
+      - tags
+      - version
+      properties:
+        title:
+          type: string
+          maxLength: 200
+        body:
+          type: string
+          description: UTF-8 plain text, at most 65536 bytes
+        tags:
+          type: array
+          maxItems: 10
+          uniqueItems: true
+          items:
+            type: string
+            maxLength: 64
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+    NotesPage:
+      type: object
+      required:
+      - notes
+      - cursor
+      properties:
+        notes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Note'
+        cursor:
+          type: string
+          nullable: true
     CreateLinkRequest:
       type: object
       required:

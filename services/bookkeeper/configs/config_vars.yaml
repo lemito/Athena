@@ -1,0 +1,11 @@
+server-port: 8092
+logger-level: info
+yt-proxy#env: ATHENA_YT_PROXY
+yt-proxy#fallback: http://localhost:18000
+yt-token#env: ATHENA_YT_TOKEN
+yt-table#env: ATHENA_YT_TABLE
+yt-table#fallback: //home/athena/dev/bookkeeper/notes
+auth-public-key#env: ATHENA_AUTH_PUBLIC_KEY
+auth-public-key#fallback: ""
+auth-issuer: athena-auth
+auth-audience: athena-gateway

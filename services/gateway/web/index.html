@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'">
-  <title>Athena Links</title>
+  <title>Athena</title>
   <link rel="stylesheet" href="/assets/links.css">
   <script src="/assets/links.js" defer></script>
 </head>
@@ -50,6 +50,30 @@
       <p id="analytics-summary" role="status"></p>
       <p id="analytics-coverage" class="hint"></p>
       <ol id="analytics-days" aria-label="Transitions by UTC day"></ol>
+    </section>
+    <section id="notes" hidden>
+      <div class="list-heading"><h2>Your notes</h2><button type="button" id="new-note">New note</button></div>
+      <form id="find-notes">
+        <label>Search text <input id="notes-query" maxlength="256"></label>
+        <label>Tag <input id="notes-filter-tag" maxlength="64"></label>
+        <button type="submit">Find notes</button>
+      </form>
+      <ul id="note-list"></ul>
+      <button type="button" id="notes-more" hidden>Continue search</button>
+      <form id="note-editor">
+        <label>Title <input id="note-title" maxlength="200"></label>
+        <label>Text <textarea id="note-body" rows="12"></textarea></label>
+        <label>Tags (comma separated, up to 10) <input id="note-tags"></label>
+        <p id="note-state" role="status">New note</p>
+        <button type="submit" id="save-note">Save note</button>
+        <button type="button" id="delete-note" hidden>Delete note</button>
+      </form>
+      <div id="note-conflict" hidden>
+        <p>The server has another version. Your draft is preserved. Compare before saving.</p>
+        <button type="button" id="compare-note">Read server version</button>
+        <button type="button" id="use-server-note">Replace draft with server version</button>
+        <pre id="server-note"></pre>
+      </div>
     </section>
     <p id="status" role="status" aria-live="polite"></p>
   </main>

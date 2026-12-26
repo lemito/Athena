@@ -89,3 +89,5 @@ add_subdirectory(library/cpp)
 add_subdirectory(services/gateway)
 add_subdirectory(services/link_short)
 add_subdirectory(services/auth)
+
+add_subdirectory(services/bookkeeper)

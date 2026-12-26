@@ -14,6 +14,7 @@ add_library(
     src/gateway_components.cpp
     src/auth_checker.cpp
     src/auth_proxy.cpp
+    src/notes_proxy.cpp
     src/readiness.cpp
 )
 target_link_libraries(
@@ -114,3 +115,7 @@ install(
     DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/${PROJECT_NAME}
     COMPONENT ${PROJECT_NAME}
 )
+
+if(ATHENA_LOW_MEMORY_BUILD AND CMAKE_GENERATOR MATCHES "Ninja")
+    set_property(TARGET gateway_objs gateway gateway-chgen-handlers PROPERTY JOB_POOL_COMPILE athena_sdk)
+endif()

@@ -216,3 +216,54 @@ async def test_register_propagates_invalid_invite(service_client, mockserver):
     )
     assert response.status == 400
     assert response.json()['code'] == 'invalid_invite'
+
+
+def test_notes_browser_preserves_draft():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('requires Node.js')
+    script = r'''
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const elements = new Map();
+function element(id) {
+  if (!elements.has(id)) elements.set(id, {value: '', listeners: {},
+    addEventListener(name, fn) { this.listeners[name] = fn; },
+    replaceChildren() {}, append() {},
+  });
+  return elements.get(id);
+}
+const context = vm.createContext({navigator: {},
+  document: {getElementById: element, createElement: () => element('created')},
+  fetch: async () => ({status: 401, ok: false}), URLSearchParams, TextEncoder,
+  confirm: () => false,
+});
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
+(async () => {
+  await new Promise(setImmediate);
+  for (const status of [409, 503]) {
+    vm.runInContext(`showNote({id:'abc',title:'Saved',body:'Server',tags:[],version:1});
+      $('note-body').value = 'Local <script>draft</script>';
+      noteDirty = true;
+      request = async () => { const e = new Error('failed'); e.status = ${status}; throw e; };`, context);
+    element('note-editor').listeners.submit({preventDefault() {}, submitter: element('save-note')});
+    await new Promise(setImmediate);
+    assert.equal(element('note-body').value, 'Local <script>draft</script>');
+    assert.equal(vm.runInContext('noteDirty', context), true);
+    assert.equal(vm.runInContext('activeNote.version', context), 1);
+    if (status === 409) assert.equal(element('note-conflict').hidden, false);
+  }
+  vm.runInContext(`request = async () => ({json: async () =>
+    ({id:'abc',title:'Changed',body:'<script>server</script>',tags:[],version:2})});`, context);
+  element('compare-note').listeners.click();
+  await new Promise(setImmediate);
+  assert.ok(element('server-note').textContent.includes('<script>server</script>'));
+  assert.equal(element('note-body').value, 'Local <script>draft</script>');
+  element('use-server-note').listeners.click();
+  assert.equal(element('note-body').value, 'Local <script>draft</script>');
+})().catch(error => { console.error(error); process.exitCode = 1; });
+'''
+    result = subprocess.run([node, '-e', script, str(Path(__file__).parents[1] / 'web/links.js')],
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr

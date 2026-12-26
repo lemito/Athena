@@ -124,11 +124,68 @@ services:
     networks: [services, data]
     restart: unless-stopped
 
+  ytsaurus:
+    image: ghcr.io/ytsaurus/local@sha256:5a54a32c4ad520f0742004d3b669b9ea9069c488223cccea2e0bf8af5c96d66f
+    profiles: [notes]
+    mem_limit: 640m
+    memswap_limit: 640m
+    cpus: 1
+    pids_limit: 512
+    entrypoint: [python3, /app/start.py]
+    environment:
+      ATHENA_YT_ADMIN_TOKEN: ${ATHENA_YT_ADMIN_TOKEN:-}
+    volumes:
+      - ytsaurus_data:/var/lib/yt
+      - ./deploy/ytsaurus:/app:ro
+    healthcheck:
+      test: [CMD, python3, -c, "import sys,os; sys.path.insert(0,'/app'); from manage import Client; assert Client('http://localhost',os.environ['ATHENA_YT_ADMIN_TOKEN']).call('list',{'path':'//sys/tablet_cells'})"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    networks: [notes-data]
+    restart: unless-stopped
+
+  notes_init:
+    image: ghcr.io/ytsaurus/local@sha256:5a54a32c4ad520f0742004d3b669b9ea9069c488223cccea2e0bf8af5c96d66f
+    profiles: [notes]
+    mem_limit: 128m
+    cpus: 0.5
+    entrypoint: [python3, /app/manage.py, init]
+    environment:
+      ATHENA_YT_PROXY: http://ytsaurus
+      ATHENA_YT_ADMIN_TOKEN: ${ATHENA_YT_ADMIN_TOKEN:-}
+      ATHENA_YT_TOKEN: ${ATHENA_YT_TOKEN:-}
+    volumes:
+      - ./deploy/ytsaurus:/app:ro
+    depends_on:
+      ytsaurus:
+        condition: service_healthy
+    networks: [notes-data]
+    restart: on-failure:3
+
+  bookkeeper:
+    image: ${ATHENA_BOOKKEEPER_IMAGE:-athena-bookkeeper:local}
+    profiles: [notes]
+    mem_limit: 256m
+    cpus: 1
+    environment:
+      ATHENA_YT_PROXY: http://ytsaurus
+      ATHENA_YT_TABLE: //home/athena/dev/bookkeeper/notes
+      ATHENA_YT_TOKEN: ${ATHENA_YT_TOKEN:-}
+      ATHENA_AUTH_PUBLIC_KEY: ${ATHENA_AUTH_PUBLIC_KEY:-}
+    depends_on:
+      notes_init:
+        condition: service_completed_successfully
+    networks: [services, notes-data]
+    restart: unless-stopped
+
   gateway:
     image: ${ATHENA_GATEWAY_IMAGE:-athena-gateway:local}
     environment:
       LINK_SHORT_URL: http://link_short:8080
       AUTH_URL: http://auth:8090
+      BOOKKEEPER_URL: http://bookkeeper:8092
       ATHENA_AUTH_PUBLIC_KEY: ${ATHENA_AUTH_PUBLIC_KEY:-}
       ATHENA_PUBLIC_ORIGIN: ${ATHENA_PUBLIC_ORIGIN:-http://localhost:8082}
       ATHENA_REGISTRATION_MODE: ${ATHENA_REGISTRATION_MODE:-invite}
@@ -150,10 +207,13 @@ volumes:
   clickhouse_data:
   ydb_data:
   kafka_data:
+  ytsaurus_data:
 
 networks:
   ingress:
   services:
     internal: true
   data:
+    internal: true
+  notes-data:
     internal: true

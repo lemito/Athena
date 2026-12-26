@@ -66,3 +66,9 @@ li { padding: .9rem 0; border-top: 1px solid var(--border); }
   flex: 1;
   min-width: 3rem;
 }
+
+#notes { margin-top: 2rem; }
+#note-editor { display: grid; gap: .8rem; }
+#note-editor label { display: grid; gap: .3rem; }
+#note-body { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
+#server-note { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -22,3 +22,5 @@ registration-mode#env: ATHENA_REGISTRATION_MODE
 registration-mode#fallback: closed
 web-dir#env: ATHENA_WEB_DIR
 web-dir#fallback: services/gateway/web
+bookkeeper-url#env: BOOKKEEPER_URL
+bookkeeper-url#fallback: http://localhost:8092

@@ -21,3 +21,5 @@ public-origin#fallback: http://localhost:8082
 registration-mode: invite
 web-dir#env: ATHENA_WEB_DIR
 web-dir#fallback: services/gateway/web
+
+bookkeeper-url: http://localhost:8092

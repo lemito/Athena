@@ -31,9 +31,13 @@ function jsonRequest(path, body) {
 function setAccount(signedIn) {
   $('account').hidden = signedIn;
   $('links').hidden = !signedIn;
+  $('notes').hidden = !signedIn;
   $('logout').hidden = !signedIn;
+  if (signedIn) loadNotes().catch(() => { $('note-state').textContent = 'Notes unavailable. Try Find notes again.'; });
   if (!signedIn) {
     accessToken = '';
+    showNote(null);
+    $('note-list').replaceChildren();
     $('link-list').replaceChildren();
     $('analytics').hidden = true;
     $('analytics-days').replaceChildren();
@@ -62,7 +66,11 @@ async function request(path, options = {}) {
   let response = await send();
   if (response.status === 401 && await refreshSession()) response = await send();
   if (response.status === 401) setAccount(false);
-  if (!response.ok) throw new Error(errors[response.status] || 'The request failed.');
+  if (!response.ok) {
+    const error = new Error(errors[response.status] || 'The request failed.');
+    error.status = response.status;
+    throw error;
+  }
   return response;
 }
 
@@ -248,6 +256,7 @@ $('create').addEventListener('submit', (event) => {
 });
 
 $('logout').addEventListener('click', () => action($('logout'), async () => {
+  if (!leaveNote()) return;
   const response = await jsonRequest('/auth/logout', {});
   if (!response.ok && response.status !== 401) throw new Error(errors[response.status]);
   setAccount(false);
@@ -267,3 +276,112 @@ $('close-analytics').addEventListener('click', () => { $('analytics').hidden = t
     notify('Check your connection and try again.');
   }
 })();
+
+let activeNote = null;
+let noteDirty = false;
+let notesCursor;
+let serverNote = null;
+let noteFilter = {query: '', tag: ''};
+function draftContent() {
+  return {title: $('note-title').value, body: $('note-body').value,
+    tags: $('note-tags').value.split(',').map(tag => tag.trim()).filter(Boolean)};
+}
+function leaveNote() {
+  return !noteDirty || confirm('Discard unsaved note changes?');
+}
+function showNote(note) {
+  activeNote = note;
+  $('note-title').value = note ? note.title : '';
+  $('note-body').value = note ? note.body : '';
+  $('note-tags').value = note ? note.tags.join(', ') : '';
+  noteDirty = false;
+  $('note-state').textContent = note ? `Saved version ${note.version}` : 'New note';
+  $('delete-note').hidden = !note;
+  $('note-conflict').hidden = true;
+  $('server-note').textContent = '';
+  serverNote = null;
+}
+async function loadNotes(cursor) {
+  const filter = {...noteFilter, limit: 20};
+  if (cursor) filter.cursor = cursor;
+  const response = filter.query ? await request('/notes/search', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(filter),
+  }) : await request(`/notes?${new URLSearchParams({tag: filter.tag, limit: '20', ...(cursor ? {cursor} : {})})}`);
+  const page = await response.json();
+  if (!cursor) $('note-list').replaceChildren();
+  for (const note of page.notes) {
+    const row = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button'; button.textContent = note.title || '(Untitled)';
+    button.addEventListener('click', () => action(button, async () => {
+      if (!leaveNote()) return;
+      const opened = await request(`/notes/${encodeURIComponent(note.id)}`);
+      showNote(await opened.json());
+    }));
+    row.append(button); $('note-list').append(row);
+  }
+  notesCursor = page.cursor;
+  $('notes-more').hidden = !notesCursor;
+}
+$('new-note').addEventListener('click', () => { if (leaveNote()) showNote(null); });
+$('find-notes').addEventListener('submit', event => {
+  event.preventDefault();
+  noteFilter = {query: $('notes-query').value, tag: $('notes-filter-tag').value};
+  action(event.submitter, () => loadNotes());
+});
+$('notes-more').addEventListener('click', () => action($('notes-more'), () => loadNotes(notesCursor)));
+$('note-editor').addEventListener('input', () => {
+  noteDirty = true; $('note-state').textContent = 'Unsaved changes';
+});
+$('note-editor').addEventListener('submit', event => {
+  event.preventDefault();
+  action(event.submitter, async () => {
+    const draft = draftContent();
+    if (new TextEncoder().encode(draft.body).length > 65536) throw new Error('Note text exceeds 64 KiB.');
+    const selected = activeNote;
+    try {
+      const response = await request(selected ? `/notes/${encodeURIComponent(selected.id)}` : '/notes', {
+        method: selected ? 'PATCH' : 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({...draft, ...(selected ? {version: selected.version} : {})}),
+      });
+      const saved = await response.json();
+      if (activeNote === selected) {
+        if (JSON.stringify(draftContent()) === JSON.stringify(draft)) showNote(saved);
+        else activeNote = saved;
+      }
+      await loadNotes();
+    } catch (error) {
+      if (error.status === 409) {
+        $('note-conflict').hidden = false;
+        throw new Error('Another tab changed this note. Your draft is preserved.');
+      }
+      if (error.status === 503) throw new Error('Notes unavailable. Your draft is preserved; try saving again.');
+      throw error;
+    }
+  });
+});
+$('compare-note').addEventListener('click', () => action($('compare-note'), async () => {
+  if (!activeNote) return;
+  const response = await request(`/notes/${encodeURIComponent(activeNote.id)}`);
+  serverNote = await response.json();
+  $('server-note').textContent = `Version ${serverNote.version}\n${serverNote.title}\n${serverNote.body}\n${serverNote.tags.join(', ')}`;
+}));
+$('use-server-note').addEventListener('click', () => {
+  if (serverNote && leaveNote()) showNote(serverNote);
+});
+$('delete-note').addEventListener('click', () => action($('delete-note'), async () => {
+  if (!activeNote || !confirm('Delete this note and discard its draft?')) return;
+  try {
+    await request(`/notes/${encodeURIComponent(activeNote.id)}?version=${activeNote.version}`, {method: 'DELETE'});
+    showNote(null); await loadNotes();
+  } catch (error) {
+    if (error.status === 409) {
+      $('note-conflict').hidden = false;
+      throw new Error('The note changed. Your draft is preserved; compare before deleting.');
+    }
+    throw error;
+  }
+}));
+if (typeof window !== 'undefined') window.addEventListener('beforeunload', event => {
+  if (noteDirty) { event.preventDefault(); event.returnValue = ''; }
+});

@@ -27,6 +27,10 @@ def prepare(schema, components, *, merged=False):
                     raise ValueError('The redirect must remain public')
             elif security != [{'bearerAuth': []}] or handler.get('auth') != {'types': ['jwt']}:
                 raise ValueError(f'Missing JWT protection for {method} {path}')
+    # Notes use one small forwarding handler with native auth middleware. Keep
+    # them in the public contract and validate their concrete routes above.
+    for path in ('/notes', '/notes/{id}', '/notes/search'):
+        schema['paths'].pop(path, None)
     return schema
 
 

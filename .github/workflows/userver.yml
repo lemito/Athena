@@ -101,3 +101,41 @@ jobs:
       - name: Remove test backends
         if: always()
         run: docker rm --force --volumes athena-test-ydb athena-dev-test-clickhouse athena-dev-test-kafka || true
+
+      - name: Start isolated notes backend
+        env:
+          ATHENA_YT_ADMIN_TOKEN: athena-ci-isolated-operator-token-2026
+          ATHENA_YT_TOKEN: athena-ci-isolated-application-token-2026
+        run: |
+          image=$(/usr/bin/python3 -c 'import yaml; print(yaml.safe_load(open("compose.yaml"))["services"]["ytsaurus"]["image"])')
+          mkdir -p "$RUNNER_TEMP/athena-yt"
+          docker run --detach --name athena-dev-test-ytsaurus \
+            --memory=640m --memory-swap=640m --cpus=1 --pids-limit=512 \
+            --publish 127.0.0.1:18000:80 \
+            --volume "$RUNNER_TEMP/athena-yt:/var/lib/yt" \
+            --volume "$PWD/deploy/ytsaurus:/app:ro" \
+            --env ATHENA_YT_ADMIN_TOKEN --entrypoint python3 "$image" /app/start.py
+          for attempt in $(seq 1 90); do
+            if /usr/bin/python3 deploy/ytsaurus/manage.py init >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          /usr/bin/python3 deploy/ytsaurus/manage.py init
+      - name: Test notes with real tablet transactions and gateway
+        env:
+          ATHENA_YT_ADMIN_TOKEN: athena-ci-isolated-operator-token-2026
+          ATHENA_YT_TOKEN: athena-ci-isolated-application-token-2026
+          ATHENA_YT_PROXY: http://127.0.0.1:18000
+          ATHENA_TEST_YT_PROXY: http://127.0.0.1:18000
+          ATHENA_NOTES_E2E: '1'
+          ATHENA_TEST_YT_CONTAINER: athena-dev-test-ytsaurus
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          cmake-build-release/services/bookkeeper/bookkeeper_ytsaurus_test
+          cmake-build-release/venv-userver-default-clickhouse-kafka-ydb/bin/python3 \
+            -m pytest -p no:cacheprovider -q tests/integration/test_notes_flow.py
+          /usr/bin/python3 deploy/ytsaurus/manage.py export --file "$RUNNER_TEMP/notes.json"
+          ATHENA_YT_TOKEN=athena-ci-isolated-restoration-token-2026 /usr/bin/python3 \
+            deploy/ytsaurus/manage.py restore --root //home/athena/restore/bookkeeper --file "$RUNNER_TEMP/notes.json"
+      - name: Stop notes backend
+        if: always()
+        run: docker rm --force athena-dev-test-ytsaurus || true

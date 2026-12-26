@@ -1,0 +1,96 @@
+components_manager:
+  task_processors:
+    main-task-processor:
+      worker_threads: 2
+    fs-task-processor:
+      worker_threads: 1
+  default_task_processor: main-task-processor
+  components:
+    server:
+      listener:
+        port: $server-port
+        task_processor: main-task-processor
+    logging:
+      fs-task-processor: fs-task-processor
+      loggers:
+        default:
+          file_path: '@stderr'
+          format: json
+          level: $logger-level
+          overflow_behavior: discard
+    dynamic-config:
+      defaults:
+        HTTP_CLIENT_CONNECTION_POOL_SIZE: 32
+    http-client: {}
+    http-client-core:
+      load-enabled: true
+      fs-task-processor: fs-task-processor
+    dns-client:
+      fs-task-processor: fs-task-processor
+    notes:
+      proxy: $yt-proxy
+      token: $yt-token
+      table: $yt-table
+      public-key: $auth-public-key
+      issuer: $auth-issuer
+      audience: $auth-audience
+    handler-ping:
+      path: /ping
+      method: GET
+      task_processor: main-task-processor
+    handler-notes-get:
+      path: /notes
+      method: GET
+      task_processor: main-task-processor
+      request_body_size_log_limit: 0
+      response_data_size_log_limit: 0
+      request_headers_size_log_limit: 0
+      max_request_size: 400000
+    handler-notes-post:
+      path: /notes
+      method: POST
+      task_processor: main-task-processor
+      request_body_size_log_limit: 0
+      response_data_size_log_limit: 0
+      request_headers_size_log_limit: 0
+      max_request_size: 400000
+    handler-notes-id-get:
+      path: /notes/{id}
+      method: GET
+      task_processor: main-task-processor
+      request_body_size_log_limit: 0
+      response_data_size_log_limit: 0
+      request_headers_size_log_limit: 0
+      max_request_size: 400000
+    handler-notes-id-patch:
+      path: /notes/{id}
+      method: PATCH
+      task_processor: main-task-processor
+      request_body_size_log_limit: 0
+      response_data_size_log_limit: 0
+      request_headers_size_log_limit: 0
+      max_request_size: 400000
+    handler-notes-id-delete:
+      path: /notes/{id}
+      method: DELETE
+      task_processor: main-task-processor
+      request_body_size_log_limit: 0
+      response_data_size_log_limit: 0
+      request_headers_size_log_limit: 0
+      max_request_size: 400000
+    handler-notes-search-post:
+      path: /notes/search
+      method: POST
+      task_processor: main-task-processor
+      request_body_size_log_limit: 0
+      response_data_size_log_limit: 0
+      request_headers_size_log_limit: 0
+      max_request_size: 400000
+    handler-notes-ready:
+      path: /ready
+      method: GET
+      task_processor: main-task-processor
+      request_body_size_log_limit: 0
+      response_data_size_log_limit: 0
+      request_headers_size_log_limit: 0
+      max_request_size: 400000
