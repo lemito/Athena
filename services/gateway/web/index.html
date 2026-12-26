@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: http:; base-uri 'none'; form-action 'self'; object-src 'none'">
   <title>Athena</title>
   <link rel="stylesheet" href="/assets/links.css">
   <script src="/assets/links.js" defer></script>
@@ -60,14 +60,24 @@
       </form>
       <ul id="note-list"></ul>
       <button type="button" id="notes-more" hidden>Continue search</button>
+      <div class="actions">
+        <button type="button" id="export-notes">Export all notes (JSON)</button>
+        <label>Import JSON / Markdown <input id="import-notes" type="file" accept=".json,.md,.markdown,application/json,text/markdown"></label>
+      </div>
       <form id="note-editor">
         <label>Title <input id="note-title" maxlength="200"></label>
-        <label>Text <textarea id="note-body" rows="12"></textarea></label>
+        <label>Markdown <textarea id="note-body" rows="12"></textarea></label>
         <label>Tags (comma separated, up to 10) <input id="note-tags"></label>
         <p id="note-state" role="status">New note</p>
         <button type="submit" id="save-note">Save note</button>
         <button type="button" id="delete-note" hidden>Delete note</button>
       </form>
+      <div class="actions">
+        <button type="button" id="export-note-json">Export draft (JSON)</button>
+        <button type="button" id="export-note-md">Export draft (Markdown)</button>
+      </div>
+      <details id="note-preview"><summary>Markdown preview</summary><div id="note-rendered"></div></details>
+      <p class="hint">Images use links: ![description](https://example.com/image.png). External images load when preview is opened.</p>
       <div id="note-conflict" hidden>
         <p>The server has another version. Your draft is preserved. Compare before saving.</p>
         <button type="button" id="compare-note">Read server version</button>

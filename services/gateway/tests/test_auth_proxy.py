@@ -267,3 +267,55 @@ vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
     result = subprocess.run([node, '-e', script, str(Path(__file__).parents[1] / 'web/links.js')],
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stderr
+
+
+def test_notes_markdown_and_import_export():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('requires Node.js')
+    script = r'''
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const elements = new Map();
+function make(tag) { return {tag, value:'', textContent:'', children:[], listeners:{},
+  append(...nodes) { this.children.push(...nodes); },
+  replaceChildren() { this.children = []; },
+  addEventListener(name, fn) { this.listeners[name] = fn; },
+}; }
+function element(id) { if (!elements.has(id)) elements.set(id, make(id)); return elements.get(id); }
+const context = vm.createContext({navigator:{}, URL, URLSearchParams, TextEncoder,
+  document:{getElementById:element, createElement:make, createTextNode:text=>({tag:'#text',textContent:text})},
+  fetch:async()=>({status:401,ok:false}), confirm:()=>true,
+});
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
+(async()=>{
+  await new Promise(setImmediate);
+  assert.equal(vm.runInContext("markdownUrl('javascript:alert(1)')",context),null);
+  assert.equal(vm.runInContext("markdownUrl('data:image/svg+xml,bad')",context),null);
+  assert.equal(vm.runInContext("markdownUrl('https://example.com/a.png')",context),'https://example.com/a.png');
+  vm.runInContext(`renderMarkdown('# Title\\n![cat](https://example.com/a.png)\\n<script>alert(1)</script>\\n[x](javascript:bad)\\n**bold**', $('note-rendered'))`,context);
+  function all(node) { return [node,...(node.children||[]).flatMap(all)]; }
+  const nodes=all(element('note-rendered'));
+  assert.equal(nodes.filter(n=>n.tag==='img').length,1);
+  assert.equal(nodes.find(n=>n.tag==='img').src,'https://example.com/a.png');
+  assert.equal(nodes.find(n=>n.tag==='img').referrerPolicy,'no-referrer');
+  assert.ok(!nodes.some(n=>n.tag==='script'||n.tag==='a'));
+  assert.ok(nodes.some(n=>n.textContent==='<script>alert(1)</script>'));
+  const note={title:'Тема',body:'# Текст\n![cat](https://example.com/a.png)',tags:['тег']};
+  context.payload=JSON.stringify({notes:[{...note,id:'foreign',owner_id:'other',version:99}]});
+  let imported=vm.runInContext("parseNoteImport(payload,'notes.json')",context);
+  assert.deepEqual(JSON.parse(JSON.stringify(imported.notes)),[note]);
+  context.md=`---\ntitle: ${JSON.stringify(note.title)}\ntags: ${JSON.stringify(note.tags)}\n---\n\n${note.body}`;
+  imported=vm.runInContext("parseNoteImport(md,'note.md')",context);
+  assert.deepEqual(JSON.parse(JSON.stringify(imported.notes)),[note]);
+  assert.throws(()=>vm.runInContext("parseNoteImport('{bad','note.json')",context));
+  assert.throws(()=>vm.runInContext("parseNoteImport('{\"notes\":[]}', 'note.json')",context));
+  assert.throws(()=>vm.runInContext("validateImportedNote({title:'x',body:'x'.repeat(65537),tags:[]})",context));
+  context.md='# Imported\nText';
+  assert.equal(vm.runInContext("parseNoteImport(md,'note.md').notes[0].title",context),'Imported');
+})().catch(e=>{console.error(e);process.exitCode=1;});
+'''
+    result = subprocess.run([node, '-e', script, str(Path(__file__).parents[1] / 'web/links.js')],
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr

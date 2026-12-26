@@ -300,6 +300,7 @@ function showNote(note) {
   $('note-conflict').hidden = true;
   $('server-note').textContent = '';
   serverNote = null;
+  updateNotePreview();
 }
 async function loadNotes(cursor) {
   const filter = {...noteFilter, limit: 20};
@@ -332,6 +333,7 @@ $('find-notes').addEventListener('submit', event => {
 $('notes-more').addEventListener('click', () => action($('notes-more'), () => loadNotes(notesCursor)));
 $('note-editor').addEventListener('input', () => {
   noteDirty = true; $('note-state').textContent = 'Unsaved changes';
+  updateNotePreview();
 });
 $('note-editor').addEventListener('submit', event => {
   event.preventDefault();
@@ -385,3 +387,132 @@ $('delete-note').addEventListener('click', () => action($('delete-note'), async 
 if (typeof window !== 'undefined') window.addEventListener('beforeunload', event => {
   if (noteDirty) { event.preventDefault(); event.returnValue = ''; }
 });
+
+// Markdown is built with DOM nodes. Raw HTML is always plain text.
+function markdownUrl(value) {
+  try {
+    const url = new URL(value);
+    return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : null;
+  } catch { return null; }
+}
+function markdownInline(parent, text) {
+  const pattern = /(!?\[([^\]\n]*)\]\(([^\s)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*)/g;
+  let start = 0;
+  for (const match of text.matchAll(pattern)) {
+    parent.append(document.createTextNode(text.slice(start, match.index)));
+    const url = match[3] && markdownUrl(match[3]);
+    if (url && match[0].startsWith('!')) {
+      const image = document.createElement('img');
+      image.alt = match[2]; image.loading = 'lazy'; image.decoding = 'async';
+      image.referrerPolicy = 'no-referrer'; image.src = url;
+      parent.append(image);
+    } else if (url) {
+      const link = document.createElement('a'); link.href = url; link.textContent = match[2];
+      link.target = '_blank'; link.rel = 'noopener noreferrer'; link.referrerPolicy = 'no-referrer';
+      parent.append(link);
+    } else if (match[4] || match[5] || match[6]) {
+      const node = document.createElement(match[4] ? 'code' : match[5] ? 'strong' : 'em');
+      node.textContent = match[4] || match[5] || match[6]; parent.append(node);
+    } else parent.append(document.createTextNode(match[0]));
+    start = match.index + match[0].length;
+  }
+  parent.append(document.createTextNode(text.slice(start)));
+}
+function renderMarkdown(text, target) {
+  target.replaceChildren();
+  let code = null;
+  for (const line of text.split(/\r?\n/)) {
+    if (line.startsWith('```')) {
+      if (code) code = null;
+      else { const pre = document.createElement('pre'); code = document.createElement('code'); pre.append(code); target.append(pre); }
+      continue;
+    }
+    if (code) { code.textContent += line + '\n'; continue; }
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    const item = /^[-*]\s+(.*)$/.exec(line);
+    const quote = /^>\s?(.*)$/.exec(line);
+    const node = document.createElement(heading ? 'h' + heading[1].length : item ? 'ul' : quote ? 'blockquote' : 'p');
+    const content = item ? document.createElement('li') : node;
+    markdownInline(content, heading ? heading[2] : item ? item[1] : quote ? quote[1] : line);
+    if (item) node.append(content);
+    target.append(node);
+  }
+}
+function updateNotePreview() {
+  if ($('note-preview').open) renderMarkdown($('note-body').value, $('note-rendered'));
+  else $('note-rendered').replaceChildren();
+}
+$('note-preview').addEventListener('toggle', updateNotePreview);
+const noteFileLimit = 8 * 1024 * 1024;
+function validateImportedNote(note) {
+  if (!note || typeof note.title !== 'string' || typeof note.body !== 'string' ||
+      !Array.isArray(note.tags) || note.tags.some(tag => typeof tag !== 'string' || !tag || [...tag].length > 64) ||
+      [...note.title].length > 200 || new TextEncoder().encode(note.body).length > 65536 ||
+      note.tags.length > 10 || new Set(note.tags).size !== note.tags.length ||
+      !(note.title.trim() || note.body.trim())) throw new Error('Invalid note: check title, text and tags limits.');
+  return {title: note.title, body: note.body, tags: note.tags};
+}
+function parseNoteImport(text, filename) {
+  if (/\.(md|markdown)$/i.test(filename)) {
+    const metadata = /^---\r?\ntitle: (.+)\r?\ntags: (.+)\r?\n---\r?\n\r?\n/.exec(text);
+    if (metadata) return {markdown: true, notes: [validateImportedNote({
+      title: JSON.parse(metadata[1]), tags: JSON.parse(metadata[2]), body: text.slice(metadata[0].length),
+    })]};
+    const title = /^#\s+(.+)$/m.exec(text);
+    return {markdown: true, notes: [validateImportedNote({title: title ? title[1] : filename.replace(/\.[^.]+$/, ''), body: text, tags: []})]};
+  }
+  const value = JSON.parse(text);
+  const notes = Array.isArray(value) ? value : Array.isArray(value?.notes) ? value.notes : [value];
+  if (!notes.length || notes.length > 10000) throw new Error('Import must contain 1–10000 notes.');
+  return {markdown: false, notes: notes.map(validateImportedNote)};
+}
+function downloadNoteFile(filename, text, type) {
+  if (new TextEncoder().encode(text).length > noteFileLimit) throw new Error('Export exceeds 8 MiB. Export notes separately.');
+  const url = URL.createObjectURL(new Blob([text], {type}));
+  const link = document.createElement('a'); link.href = url; link.download = filename; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+$('export-note-json').addEventListener('click', () => action($('export-note-json'), async () => {
+  downloadNoteFile('athena-note.json', JSON.stringify({format: 'athena-notes', version: 1, notes: [draftContent()]}, null, 2), 'application/json');
+}));
+$('export-note-md').addEventListener('click', () => action($('export-note-md'), async () => {
+  const draft = draftContent();
+  const metadata = `---\ntitle: ${JSON.stringify(draft.title)}\ntags: ${JSON.stringify(draft.tags)}\n---\n\n`;
+  downloadNoteFile('athena-note.md', metadata + draft.body, 'text/markdown;charset=utf-8');
+}));
+$('export-notes').addEventListener('click', () => action($('export-notes'), async () => {
+  const notes = []; let cursor; let bytes = 0;
+  do {
+    const query = new URLSearchParams({limit: '50', ...(cursor ? {cursor} : {})});
+    const page = await (await request(`/notes?${query}`)).json();
+    for (const note of page.notes) {
+      bytes += new TextEncoder().encode(JSON.stringify(note)).length;
+      if (bytes > noteFileLimit || notes.length >= 10000) throw new Error('Export limit reached. Export notes separately.');
+      notes.push(note);
+    }
+    cursor = page.cursor;
+  } while (cursor);
+  downloadNoteFile('athena-notes.json', JSON.stringify({format: 'athena-notes', version: 1, notes}, null, 2), 'application/json');
+}));
+$('import-notes').addEventListener('change', () => action($('import-notes'), async () => {
+  const file = $('import-notes').files[0]; if (!file) return;
+  if (file.size > noteFileLimit) throw new Error('Import exceeds 8 MiB.');
+  const text = new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer());
+  const imported = parseNoteImport(text, file.name);
+  if (imported.markdown) {
+    if (!leaveNote()) return;
+    showNote({...imported.notes[0], version: 0}); activeNote = null; noteDirty = true;
+    $('delete-note').hidden = true; $('note-state').textContent = 'Imported draft — save to keep it';
+    return;
+  }
+  if (!confirm(`Create ${imported.notes.length} new notes? Existing notes remain unchanged.`)) return;
+  let saved = 0;
+  try {
+    for (const note of imported.notes) {
+      await request('/notes', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(note)});
+      ++saved; notify(`Imported ${saved} of ${imported.notes.length} notes.`);
+    }
+  } catch (error) {
+    throw new Error(`Import stopped after ${saved} confirmed saves. Check the list before retrying; the last request may have saved too. ${error.message}`);
+  } finally { await loadNotes().catch(() => {}); }
+}));
