@@ -1,5 +1,6 @@
 #include <userver/clients/http/component_list.hpp>
 #include <userver/clients/dns/component.hpp>
+#include <userver/kafka/producer_component.hpp>
 #include <userver/components/component_list.hpp>
 #include <userver/components/container.hpp>
 #include <userver/components/minimal_server_component_list.hpp>
@@ -16,29 +17,14 @@
 
 #include "auth_service_component.hpp"
 
-namespace {
-using namespace USERVER_NAMESPACE::chaotic::openapi::server::dependencies::impl;
-
-#define REGISTER_AUTH_HANDLER(tag) \
-  [[maybe_unused]] bool kForceReg##tag = \
-      (GetBuilders<handlers::auth::tag::HandlerTag>().emplace_back( \
-           BuildAndStore<auth_service::AuthServiceComponent&, void, \
-                         handlers::auth::tag::HandlerTag>), \
-       true)
-
-REGISTER_AUTH_HANDLER(register_);
-REGISTER_AUTH_HANDLER(login);
-REGISTER_AUTH_HANDLER(refresh);
-REGISTER_AUTH_HANDLER(logout);
-REGISTER_AUTH_HANDLER(getcurrentuser);
-
-#undef REGISTER_AUTH_HANDLER
-}  // namespace
+#include <library/cpp/events/outbox.hpp>
+#include <library/cpp/ydb_readiness.hpp>
 
 int main(int argc, char* argv[]) {
   auto component_list =
       userver::components::MinimalServerComponentList()
           .Append<userver::server::handlers::Ping>()
+          .Append<athena::YdbReadiness>()
           .Append<userver::components::TestsuiteSupport>()
           .AppendComponentList(userver::clients::http::ComponentList())
           .Append<userver::clients::dns::Component>()
@@ -47,6 +33,8 @@ int main(int argc, char* argv[]) {
           .Append<userver::components::DefaultSecdistProvider>()
           .Append<userver::components::Secdist>()
           .Append<userver::ydb::YdbComponent>()
+          .Append<userver::kafka::ProducerComponent>()
+          .Append<athena::events::Outbox>()
           .Append<auth_service::AuthServiceComponent>()
           .Append<userver::components::Container<
               userver::chaotic::openapi::server::dependencies::Factories>>()

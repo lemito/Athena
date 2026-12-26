@@ -7,7 +7,7 @@ namespace handlers::auth::getcurrentuser {
 
 Response View::Handle(Request&& request, Deps&& deps, RequestContext&) {
   auto& service = deps[auth_service::kAuthServiceDep];
-  const auto token = ::auth::ParseBearerToken(request.Authorization);
+  const auto token = ::auth::ParseBearerToken(request.Authorization.value_or(""));
   if (!token.ok()) {
     Response401 response;
     response.body = {.code = "unauthorized", .message = "invalid authorization header"};

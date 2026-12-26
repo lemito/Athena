@@ -2,6 +2,7 @@ import base64
 import json
 import subprocess
 import tempfile
+from pathlib import Path
 
 import handlers.hello_pb2_grpc as hello_services
 import pytest
@@ -23,6 +24,8 @@ def userver_config_gateway_client(mockserver_info):
     """Point gateway-client at the mockserver so tests can intercept
     outgoing requests to link_short."""
     def do_patch(config_yaml, config_vars):
+        config_vars['web-dir'] = str(Path(__file__).resolve().parents[1] / 'web')
+        config_vars['auth-url'] = mockserver_info.url('auth-service')
         config_vars['link-short-url'] = mockserver_info.url('link-short')
         global _PRIVATE_KEY
         private_key = subprocess.run(

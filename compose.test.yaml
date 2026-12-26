@@ -1,0 +1,4 @@
+services:
+  ydb:
+    ports:
+      - "127.0.0.1:${ATHENA_TEST_YDB_PORT:-2136}:2136"

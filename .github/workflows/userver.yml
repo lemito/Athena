@@ -1,0 +1,103 @@
+name: Athena CMake
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          pin=$(sed -nE 's/^set\(ATHENA_USERVER_PIN "([0-9a-f]{40})"\)$/\1/p' cmake/userver-pins.cmake)
+          test -n "$pin"
+          dependency_dir=$(mktemp -d)
+          upstream="https://raw.githubusercontent.com/userver-framework/userver/$pin"
+          for feature in universal core chaotic chaotic-openapi grpc grpc-reflection ydb kafka clickhouse; do
+            curl -fsSL --retry 3 "$upstream/scripts/docs/en/deps/ubuntu-24.04/$feature" >> "$dependency_dir/packages"
+          done
+          sudo apt-get update
+          xargs sudo apt-get install -y --no-install-recommends gcc-13 g++-13 python3.12-venv python3-pytest python3-jsonschema python3-yaml nodejs < "$dependency_dir/packages"
+          curl -fsSL --retry 3 "$upstream/scripts/ydb/install-ydb-cpp-sdk-debs.sh" -o "$dependency_dir/ydb-sdk.sh"
+          sudo bash "$dependency_dir/ydb-sdk.sh"
+      - name: Check gateway auth and event contracts
+        run: /usr/bin/python3 -m pytest -q tests/integration/test_gateway_auth_config.py tests/integration/test_event_schemas.py
+      - name: Configure
+        run: make configure
+      - name: Build and generate service configurations
+        run: cmake --build --preset release -j 2
+      - name: Check generated gateway routes and auth
+        run: /usr/bin/python3 services/gateway/prepare_openapi.py schemas/gateway/openapi.yaml cmake-build-release/services/gateway/config.yaml --check-merged
+      - name: Start pinned test YDB
+        run: |
+          image=$(/usr/bin/python3 -c 'import yaml; print(yaml.safe_load(open("compose.yaml"))["services"]["ydb"]["image"])')
+          docker run --detach --name athena-test-ydb --hostname localhost \
+            --memory=1536m --memory-swap=1536m --cpus=2 \
+            --publish 127.0.0.1:2136:2136 --env GRPC_PORT=2136 "$image"
+      - name: Test
+        env:
+          YDB_ENDPOINT: localhost:2136
+          YDB_DATABASE: local
+        run: ctest --preset release --no-tests=error
+      - name: Start test analytics backends
+        run: |
+          clickhouse_image=$(/usr/bin/python3 -c 'import yaml; print(yaml.safe_load(open("compose.yaml"))["services"]["clickhouse"]["image"])')
+          kafka_image=$(/usr/bin/python3 -c 'import yaml; print(yaml.safe_load(open("compose.yaml"))["services"]["kafka"]["image"])')
+          docker run --detach --name athena-dev-test-clickhouse \
+            --memory=768m --memory-swap=768m --cpus=1 \
+            --publish 127.0.0.1:18123:8123 --publish 127.0.0.1:19000:9000 \
+            --env CLICKHOUSE_SKIP_USER_SETUP=1 \
+            --volume "$PWD/deploy/clickhouse/init.sql:/docker-entrypoint-initdb.d/01-athena.sql:ro" \
+            --volume "$PWD/deploy/clickhouse/config.xml:/etc/clickhouse-server/config.d/athena.xml:ro" \
+            "$clickhouse_image"
+          docker run --detach --name athena-dev-test-kafka \
+            --memory=512m --memory-swap=512m --cpus=1 --publish 127.0.0.1:19092:19092 \
+            --env KAFKA_HEAP_OPTS='-Xms128m -Xmx256m' \
+            --env CLUSTER_ID=MkU3OEVBNTcwNTJENDM2Qk --env KAFKA_NODE_ID=1 \
+            --env KAFKA_PROCESS_ROLES=broker,controller \
+            --env KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT \
+            --env KAFKA_LISTENERS=CONTROLLER://:19093,PLAINTEXT://:19092 \
+            --env KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://127.0.0.1:19092 \
+            --env KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER \
+            --env KAFKA_CONTROLLER_QUORUM_VOTERS=1@127.0.0.1:19093 \
+            --env KAFKA_INTER_BROKER_LISTENER_NAME=PLAINTEXT \
+            --env KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 \
+            --env KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1 \
+            --env KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1 \
+            --env KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0 "$kafka_image"
+          for attempt in $(seq 1 30); do
+            if docker exec athena-dev-test-clickhouse clickhouse-client \
+              --query 'SELECT count() FROM athena.analytics_coverage' >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          docker exec athena-dev-test-clickhouse clickhouse-client \
+            --query 'SELECT count() FROM athena.analytics_coverage'
+          for attempt in $(seq 1 30); do
+            if /usr/bin/python3 -c 'import socket; socket.create_connection(("127.0.0.1", 19092), timeout=1).close()'; then
+              break
+            fi
+            sleep 2
+          done
+      - name: Test native dev flow and click recovery
+        env:
+          YDB_ENDPOINT: localhost:2136
+          YDB_DATABASE: local
+          ATHENA_TEST_CLICKHOUSE: '1'
+          ATHENA_TEST_KAFKA: '1'
+          ATHENA_TEST_CLICKHOUSE_CONTAINER: athena-dev-test-clickhouse
+          ATHENA_TEST_KAFKA_CONTAINER: athena-dev-test-kafka
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          test_python=cmake-build-release/venv-userver-default-clickhouse-kafka-ydb/bin/python3
+          ATHENA_NATIVE_E2E=1 "$test_python" -m pytest -p no:cacheprovider -q tests/integration/test_dev_flow.py
+          cmake-build-release/services/link_short/runtests-link_short -p no:cacheprovider -q \
+            -k 'analytics_report_deduplicates or click_pipeline_recovery'
+      - name: Remove test backends
+        if: always()
+        run: docker rm --force --volumes athena-test-ydb athena-dev-test-clickhouse athena-dev-test-kafka || true

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'">
+  <title>Athena Links</title>
+  <link rel="stylesheet" href="/assets/links.css">
+  <script src="/assets/links.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Athena Links</h1>
+      <button type="button" class="quiet" id="logout" hidden>Sign out</button>
+    </header>
+    <section id="account" hidden>
+      <form id="credentials">
+        <label>Email <input type="email" name="email" autocomplete="username" required maxlength="254"></label>
+        <label>Password <input type="password" name="password" id="password" autocomplete="current-password" required maxlength="256"></label>
+        <label id="invite-field" hidden>Invite code <input type="text" name="invite_code" id="invite-code" autocomplete="off" minlength="16" maxlength="128"></label>
+        <div class="actions">
+          <button type="submit" value="login">Sign in</button>
+          <button type="button" id="switch-mode" class="quiet">Create an account</button>
+        </div>
+      </form>
+    </section>
+    <section id="links" hidden>
+      <form id="create">
+        <label for="destination">Destination URL</label>
+        <div class="create-row">
+          <input id="destination" name="url" type="url" placeholder="https://example.com" maxlength="2048" required>
+          <button type="submit">Shorten link</button>
+        </div>
+      </form>
+      <div class="list-heading">
+        <h2>Your links</h2>
+        <button type="button" class="quiet" id="reload">Refresh counts</button>
+      </div>
+      <p class="hint">Click counts update after a short delay.</p>
+      <ul id="link-list" aria-label="Your short links"></ul>
+      <button type="button" class="quiet" id="more" hidden>Load more</button>
+    </section>
+    <section id="analytics" hidden aria-label="Daily link statistics">
+      <div class="list-heading">
+        <h2 id="analytics-title">Link statistics</h2>
+        <button type="button" class="quiet" id="close-analytics">Close</button>
+      </div>
+      <p class="hint">Recorded redirects, including bots and previews. These are not unique visitors.</p>
+      <p id="analytics-summary" role="status"></p>
+      <p id="analytics-coverage" class="hint"></p>
+      <ol id="analytics-days" aria-label="Transitions by UTC day"></ol>
+    </section>
+    <p id="status" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

@@ -1,5 +1,7 @@
 #include "view.hpp"
+#include <auth_checker.hpp>
 #include <gateway_components.hpp>
+#include <handlers/gateway/links_{short_code}/delete/handler.hpp>
 
 #include <clients/gateway/exceptions.hpp>
 #include <clients/gateway/requests.hpp>
@@ -12,11 +14,15 @@ namespace handlers::gateway::links_short_code::delete_ {
 
 Response View::Handle(Request&& request, Deps&& deps,
                       userver::server::request::RequestContext& context) {
-  auto& client = deps[::gateway::kGatewayDep];
-  const auto user_id = ::gateway::GetAuthenticatedUserId(context);
+  auto& client = deps[::gateway::kLinkWrites];
+  const auto* principal = context.GetDataOptional(::gateway::kPrincipal);
+  const auto* authorization = context.GetDataOptional(::gateway::kAuthorizationHeader);
+  if (!principal || principal->user_id.empty() || !authorization || authorization->empty()) {
+    return Response401{};
+  }
 
   const ::clients::gateway::links_short_code::delete_::Request client_request{
-      .x_user_id = user_id,
+      .Authorization = *authorization,
       .short_code = std::move(request.short_code)};
 
   try {

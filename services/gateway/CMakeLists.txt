@@ -13,6 +13,8 @@ add_library(
     src/hello_grpc.cpp
     src/gateway_components.cpp
     src/auth_checker.cpp
+    src/auth_proxy.cpp
+    src/readiness.cpp
 )
 target_link_libraries(
     ${PROJECT_NAME}_objs
@@ -29,8 +31,19 @@ set(SCHEMAS
     "${CMAKE_SOURCE_DIR}/schemas/link_shortner/openapi.yaml"
 )
 
-set(GATEWAY_SCHEMA
+# Chaotic does not translate http/bearer. Validate the native auth middleware
+# configuration before passing a build-only copy of the schema to the generator.
+set(GATEWAY_SCHEMA "${CMAKE_CURRENT_BINARY_DIR}/openapi.yaml")
+set(GATEWAY_INPUTS
+    "${CMAKE_CURRENT_SOURCE_DIR}/prepare_openapi.py"
     "${CMAKE_SOURCE_DIR}/schemas/gateway/openapi.yaml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/configs/static_config.yaml"
+)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${GATEWAY_INPUTS})
+get_property(CHAOTIC_PYTHON GLOBAL PROPERTY userver_chaotic_python_binary)
+execute_process(
+    COMMAND "${CHAOTIC_PYTHON}" ${GATEWAY_INPUTS} "${GATEWAY_SCHEMA}"
+    COMMAND_ERROR_IS_FATAL ANY
 )
 
 userver_target_generate_openapi_client(

@@ -6,5 +6,13 @@ is-testing: false
 
 server-port: 8080
 
-ydb-endpoint: 127.0.0.1:2136
-ydb-database: /local
+ydb-endpoint#env: YDB_ENDPOINT
+ydb-endpoint#fallback: 127.0.0.1:2136
+ydb-database#env: YDB_DATABASE
+ydb-database#fallback: /local
+public-url#env: ATHENA_PUBLIC_URL
+public-url#fallback: http://localhost:8082
+auth-public-key#env: ATHENA_AUTH_PUBLIC_KEY
+auth-public-key#fallback: ""
+auth-issuer: athena-auth
+auth-audience: athena-gateway

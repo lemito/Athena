@@ -1,35 +1,117 @@
+import base64
+import json
 import logging
-import shutil
+import os
+import runpy
+import subprocess
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
-import yaml as _yaml
-
-from pytest_userver.plugins.ydb import client as ydb_client_helper
-from pytest_userver.plugins.ydb.ydbsupport import _ydb_migrate
-
 import ydb as ydb_native
 
+from pytest_userver.plugins.ydb import client as ydb_client_helper
+
 logger = logging.getLogger(__name__)
-
-
-pytest_plugins = [
-    'pytest_userver.plugins.core', 'pytest_userver.plugins.ydb'
-]
-
-
-if hasattr(_yaml, 'CLoader'):
-    _YamlLoader = _yaml.CLoader
-else:
-    _YamlLoader = _yaml.Loader
+pytest_plugins = ['pytest_userver.plugins.core', 'pytest_userver.plugins.ydb']
 
 
 @pytest.fixture(scope='session')
-def service_env(ydb_service_settings):
-    return {
-        'YDB_ENDPOINT': f"grpc://{ydb_service_settings.host}:{ydb_service_settings.grpc_port}",
-        'YDB_DATABASE': ydb_service_settings.database,
+def rsa_keys():
+    private_key = subprocess.run(
+        ['openssl', 'genrsa', '-traditional', '2048'],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    public_key = subprocess.run(
+        ['openssl', 'rsa', '-pubout'],
+        check=True,
+        input=private_key,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return private_key, public_key
+
+
+@pytest.fixture(scope='session')
+def service_env(ydb_service_settings, rsa_keys):
+    environment = {
+        'YDB_ENDPOINT': f"{ydb_service_settings.host}:{ydb_service_settings.grpc_port}",
+        'YDB_DATABASE': '/' + ydb_service_settings.database.lstrip('/'),
+        'ATHENA_AUTH_PUBLIC_KEY': rsa_keys[1],
     }
+    secdist = {}
+    if os.getenv('ATHENA_TEST_CLICKHOUSE') == '1':
+        environment['ATHENA_ANALYTICS_ENABLED'] = 'true'
+        secdist['clickhouse_settings'] = {
+            f'clickhouse-{role}': {
+                'hosts': ['127.0.0.1'],
+                'port': int(os.getenv('ATHENA_TEST_CLICKHOUSE_PORT', '19000')),
+                'user': f'athena_{role}', 'password': '', 'dbname': 'athena',
+            }
+            for role in ('reader', 'writer')
+        }
+    if os.getenv('ATHENA_TEST_KAFKA') == '1':
+        environment['ATHENA_KAFKA_ENABLED'] = 'true'
+        secdist['kafka_settings'] = {
+            name: {'brokers': os.getenv('ATHENA_TEST_KAFKA_BROKER', '127.0.0.1:19092'),
+                   'username': '', 'password': ''}
+            for name in ('kafka-producer', 'kafka-consumer', 'kafka-consumer-analytics')
+        }
+        if os.getenv('ATHENA_TEST_CLICKHOUSE') == '1':
+            environment['ATHENA_ANALYTICS_CONSUMER_ENABLED'] = 'true'
+    if secdist:
+        environment['SECDIST_CONFIG'] = json.dumps(secdist)
+    return environment
+
+
+def _encode(value):
+    return base64.urlsafe_b64encode(
+        json.dumps(value, separators=(',', ':')).encode(),
+    ).rstrip(b'=').decode()
+
+
+def _sign(private_key, signing_input):
+    with tempfile.NamedTemporaryFile(mode='w+', delete=True) as key_file:
+        key_file.write(private_key)
+        key_file.flush()
+        return subprocess.run(
+            ['openssl', 'dgst', '-sha256', '-sign', key_file.name],
+            input=signing_input.encode(),
+            check=True,
+            capture_output=True,
+        ).stdout
+
+
+@pytest.fixture
+def make_auth_header(rsa_keys):
+    private_key, _ = rsa_keys
+
+    def make(subject='test-user', *, exp=4_000_000_000):
+        header = {'alg': 'RS256', 'typ': 'JWT'}
+        payload = {
+            'iss': 'athena-auth',
+            'aud': ['athena-gateway'],
+            'sub': subject,
+            'sid': 'session-42',
+            'jti': 'token-42',
+            'iat': 1_700_000_000,
+            'exp': exp,
+        }
+        signing_input = f'{_encode(header)}.{_encode(payload)}'
+        signature = base64.urlsafe_b64encode(
+            _sign(private_key, signing_input),
+        ).rstrip(b'=').decode()
+        return {'Authorization': f'Bearer {signing_input}.{signature}'}
+
+    return make
+
+
+@pytest.fixture
+def auth_header(make_auth_header):
+    return make_auth_header()
 
 
 @pytest.fixture(scope='session')
@@ -57,50 +139,21 @@ def _ydb_wait_ready(_ydb_client, ydb_service_settings):
 
 
 @pytest.fixture(scope='session')
-def _ydb_prepare(
-    _ydb_wait_ready,
-    _ydb_client,
-    _ydb_service_schemas,
-    ydb_service_settings,
-    _ydb_state,
-    ydb_migration_dir,
-    goose_binary_path,
-):
-    if _ydb_service_schemas and ydb_migration_dir.exists():
-        raise Exception(
-            'Both ydb/schema and ydb/migrations exist, which are mutually exclusive',
-        )
+def _ydb_prepare(_ydb_wait_ready, _ydb_client, _ydb_state):
+    tables = ['analytics_event_quarantine', 'link_codes', 'link_event_quarantine', 'processed_link_events', 'link_outbox', 'links']
+    for table in tables:
+        ydb_client_helper.drop_table(_ydb_client, table)
 
-    for schema_path in _ydb_service_schemas:
-        with open(schema_path) as fp:
-            tables_schemas = _yaml.load(fp.read(), Loader=_YamlLoader)
-        for table_schema in tables_schemas:
-            ydb_client_helper.drop_table(_ydb_client, table_schema['path'])
-            ydb_client_helper.create_table(_ydb_client, table_schema)
-            _ydb_state.tables.append(table_schema['path'])
-
-    if shutil.which(str(goose_binary_path)):
-        _ydb_migrate(ydb_service_settings, ydb_migration_dir, goose_binary_path)
-    else:
-        links_path = f'/{ydb_service_settings.database}/links'
-        try:
-            _ydb_client.session.drop_table(links_path)
-        except Exception:
-            pass
-        _ydb_client.session.create_table(
-            links_path,
-            ydb_native.TableDescription()
-            .with_primary_key('id')
-            .with_columns(
-                ydb_native.Column('id', ydb_native.OptionalType(ydb_native.PrimitiveType.Utf8)),
-                ydb_native.Column('long_url', ydb_native.OptionalType(ydb_native.PrimitiveType.Utf8)),
-                ydb_native.Column('short_code', ydb_native.OptionalType(ydb_native.PrimitiveType.Utf8)),
-                ydb_native.Column('owner_id', ydb_native.OptionalType(ydb_native.PrimitiveType.Utf8)),
-                ydb_native.Column('created_at', ydb_native.OptionalType(ydb_native.PrimitiveType.Timestamp)),
-            )
-            .with_indexes(
-                ydb_native.TableIndex('short_code_index').with_index_columns('short_code'),
-            ),
-        )
-        _ydb_state.tables.append('links')
+    root = Path(__file__).resolve().parents[3]
+    migration_module = runpy.run_path(str(root / 'deploy/ydb/migrate.py'))
+    migration_module['apply_migrations'](
+        _ydb_client.session, _ydb_client.database,
+        Path(__file__).parents[1] / 'ydb' / 'migrations',
+    )
     _ydb_state.init = True
+    _ydb_state.tables.extend(tables)
+
+
+@pytest.fixture(scope='session', autouse=True)
+def _prepare_link_database(_ydb_prepare):
+    return None

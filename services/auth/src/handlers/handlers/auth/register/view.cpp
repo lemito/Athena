@@ -9,11 +9,22 @@ Response View::Handle(Request&& request, Deps&& deps, RequestContext&) {
   auto& service = deps[auth_service::kAuthServiceDep];
   try {
     return Response201{.body = auth_service::ToAuthResponse(
-        service.Register(request.body.email, request.body.password))};
+        service.Register(request.body.email, request.body.password,
+                         request.body.invite_code))};
   } catch (const auth_service::AuthException& error) {
+    if (error.error() == auth_service::AuthError::kForbidden) {
+      Response403 response;
+      response.body = auth_service::ToError("registration_closed", error.what());
+      return response;
+    }
     if (error.error() == auth_service::AuthError::kConflict) {
       Response409 response;
       response.body = auth_service::ToError("user_exists", error.what());
+      return response;
+    }
+    if (error.error() == auth_service::AuthError::kInvalidInvite) {
+      Response400 response;
+      response.body = auth_service::ToError("invalid_invite", error.what());
       return response;
     }
     Response400 response;

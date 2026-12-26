@@ -1,8 +1,11 @@
+#include <userver/chaotic/openapi/middlewares/follow_redirects_middleware.hpp>
 #include <userver/clients/dns/component.hpp>
 #include <userver/clients/http/component_list.hpp>
 #include <userver/components/component.hpp>
 #include <userver/components/component_list.hpp>
 #include <userver/components/container.hpp>
+#include <userver/components/fs_cache.hpp>
+#include <userver/server/handlers/http_handler_static.hpp>
 #include <userver/components/minimal_server_component_list.hpp>
 #include <userver/congestion_control/component.hpp>
 #include <userver/server/handlers/ping.hpp>
@@ -24,34 +27,20 @@
 
 #include <gateway_components.hpp>
 #include <auth_checker.hpp>
+#include <auth_proxy.hpp>
+#include <readiness.hpp>
 
-
-namespace {
-using namespace USERVER_NAMESPACE::chaotic::openapi::server::dependencies::impl;
-
-[[maybe_unused]] bool kForceRegLinksPost =
-    (GetBuilders<handlers::gateway::links::post::HandlerTag>().emplace_back(
-         BuildAndStore<clients::gateway::Client&, void,
-                       handlers::gateway::links::post::HandlerTag>),
-     true);
-[[maybe_unused]] bool kForceRegLinksDelete =
-    (GetBuilders<handlers::gateway::links_short_code::delete_::HandlerTag>()
-         .emplace_back(
-             BuildAndStore<
-                 clients::gateway::Client&, void,
-                 handlers::gateway::links_short_code::delete_::HandlerTag>),
-     true);
-[[maybe_unused]] bool kForceRegShortCodeGet =
-    (GetBuilders<handlers::gateway::short_code::get::HandlerTag>().emplace_back(
-         BuildAndStore<clients::gateway::Client&, void,
-                       handlers::gateway::short_code::get::HandlerTag>),
-     true);
-}  // namespace
 
 int main(int argc, char* argv[]) {
+  userver::server::handlers::auth::RegisterAuthCheckerFactory<gateway::JwtCheckerFactory>();
   auto component_list =
       userver::components::MinimalServerComponentList()
           .Append<userver::server::handlers::Ping>()
+          .Append<gateway::Readiness>()
+          .Append<gateway::AuthProxy>()
+          .Append<userver::components::FsCache>("web-files")
+          .Append<userver::server::handlers::HttpHandlerStatic>("handler-web-index")
+          .Append<userver::server::handlers::HttpHandlerStatic>("handler-web-assets")
           .Append<userver::components::TestsuiteSupport>()
           .AppendComponentList(userver::clients::http::ComponentList())
           .Append<userver::clients::dns::Component>()
@@ -61,9 +50,9 @@ int main(int argc, char* argv[]) {
           .AppendComponentList(userver::ugrpc::server::MinimalComponentList())
           .Append<gateway::HelloGrpc>()
 
+          .Append<userver::chaotic::openapi::FollowRedirectsMiddlewareFactory>()
           .Append<::clients::gateway::Component>()
           .Append<gateway::GatewayComponent>()
-          .Append<gateway::JwtBearerCheckerComponent>()
           .Append<userver::components::Container<
               userver::chaotic::openapi::server::dependencies::Factories>>()
           .AppendComponentList(::handlers::gateway::ChaoticHandlersList());

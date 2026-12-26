@@ -35,12 +35,19 @@ components_manager:
 
         gateway-client:
             base-url: $link-short-url
+            attempts: 1
+            timeout-ms: 2500
+            middlewares:
+                follow-redirects:
+                    enabled: false
+
+        chaotic-client-middleware-follow-redirects: {}
 
         congestion-control:
 
         http-client:
         http-client-core:
-            load-enabled: $is_testing
+            load-enabled: true
             fs-task-processor: fs-task-processor
 
         dns-client:
@@ -59,25 +66,74 @@ components_manager:
             throttling_enabled: false
             url_trailing_slash: strict-match
 
+        web-files:
+            dir: $web-dir
+            fs-task-processor: fs-task-processor
+
+        handler-web-index:
+            path: /
+            method: GET
+            fs-cache-component: web-files
+            fs-task-processor: fs-task-processor
+            directory-file: /index.html
+
+        handler-web-assets:
+            path: /assets/*
+            method: GET
+            fs-cache-component: web-files
+            fs-task-processor: fs-task-processor
+            directory-file: ""
+
+        handler-auth-proxy:
+            path: /auth/{operation}
+            method: GET,POST
+            task_processor: main-task-processor
+            auth-url: $auth-url
+            public-origin: $public-origin
+            registration-mode: $registration-mode
+            request_body_size_log_limit: 0
+            response_data_size_log_limit: 0
+            request_headers_size_log_limit: 0
+            max_request_size: 16384
+
+        handler-readiness:
+            auth-url: $auth-url
+            link-short-url: $link-short-url
+            path: /ready
+            method: GET
+            task_processor: main-task-processor
+            throttling_enabled: false
+            url_trailing_slash: strict-match
+
         handler-hello:  # Finally! Our handler.
             path: /hello  # Registering handler by URL '/hello'.
             method: GET,POST  # It will only reply to GET (HEAD) and POST requests.
             task_processor: main-task-processor  # Run it on CPU bound task processor
 
+        handler-links-get:
+            task_processor: main-task-processor
+            auth:
+                types: [jwt]
+
         handler-links-post:
             task_processor: main-task-processor
-            bearer_auth:
-                checker_component: jwt
+            auth:
+                types: [jwt]
 
         handler-links-short_code-delete:
             task_processor: main-task-processor
-            bearer_auth:
-                checker_component: jwt
+            auth:
+                types: [jwt]
+
+        handler-links-short_code-analytics-get:
+            task_processor: main-task-processor
+            auth:
+                types: [jwt]
+            request_headers_size_log_limit: 0
+            response_data_size_log_limit: 0
 
         handler-short_code-get:
             task_processor: main-task-processor
-            bearer_auth:
-                checker_component: jwt
 
         grpc-server:
             # The single listening port for incoming RPCs
@@ -90,8 +146,7 @@ components_manager:
         chaotic-openapi-factories: {}
 
         gateway-service:
+            link-short-url: $link-short-url
             public-key: $auth-public-key
             issuer: $auth-issuer
             audience: $auth-audience
-
-        jwt: {}

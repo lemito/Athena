@@ -1,29 +1,24 @@
 #include "view.hpp"
-#include <gateway_components.hpp>
 
 #include <clients/gateway/exceptions.hpp>
 #include <clients/gateway/requests.hpp>
 #include <clients/gateway/responses.hpp>
-
+#include <clients/gateway/client.hpp>
 
 namespace handlers::gateway::short_code::get {
 
 Response View::Handle(Request&& request, Deps&& deps,
-                      userver::server::request::RequestContext& context) {
-  auto& client = deps[::gateway::kGatewayDep];
-  const auto user_id = ::gateway::GetAuthenticatedUserId(context);
-
-  const ::clients::gateway::short_code::get::Request client_request{
-      .x_user_id = user_id,
-      .short_code = std::move(request.short_code),
-  };
-
+                      userver::server::request::RequestContext&) {
+  auto& client = deps[::clients::gateway::kDependency];
   try {
-    const auto response = client.ShortCodeGet(client_request);
-    (void)response;
-    return Response302{};
+    const auto response = client.ShortCodeGet({.short_code = std::move(request.short_code)});
+    return Response302{.Location = response.Location};
   } catch (const ::clients::gateway::short_code::get::Response404&) {
-    throw Response404{};
+    return Response404{};
+  } catch (const ::clients::gateway::short_code::get::Response503&) {
+    return Response503{};
+  } catch (const ::clients::gateway::short_code::get::TimeoutException&) {
+    return Response503{};
   }
 }
 

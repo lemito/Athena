@@ -1,32 +1,39 @@
 #include "auth_checker.hpp"
 
 #include <memory>
-#include <utility>
+
+#include <userver/http/common_headers.hpp>
+
+#include <library/cpp/auth/bearer_token.hpp>
+#include "gateway_components.hpp"
 
 namespace gateway {
 namespace {
 
-class JwtBearerChecker final
-    : public userver::chaotic::openapi::server::BearerAuthChecker {
+using userver::server::handlers::HandlerErrorCode;
+using userver::server::handlers::auth::AuthCheckResult;
+
+class JwtChecker final : public userver::server::handlers::auth::AuthCheckerBase {
  public:
-  explicit JwtBearerChecker(const ::auth::TokenVerifier& verifier)
-      : verifier_(verifier) {}
+  explicit JwtChecker(const ::auth::TokenVerifier& verifier) : verifier_(verifier) {}
 
-  std::optional<userver::chaotic::openapi::server::BearerTokenData>
-  VerifyToken(std::string_view token) const override {
-    const auto result = verifier_.Verify(token);
-    if (!result.ok()) {
-      return std::nullopt;
+  AuthCheckResult CheckAuth(const userver::server::http::HttpRequest& request,
+                            userver::server::request::RequestContext& context) const override {
+    const auto& authorization = request.GetHeader(userver::http::headers::kAuthorization);
+    const auto token = ::auth::ParseBearerToken(authorization);
+    if (!token.ok()) {
+      return {AuthCheckResult::Status::kTokenNotFound, {}, {}, HandlerErrorCode::kUnauthorized};
     }
-
-    userver::chaotic::openapi::server::BearerTokenData data;
-    data.subject = result.context().user_id;
-    data.claims.emplace("iss", result.context().issuer);
-    data.claims.emplace("aud", result.context().audience);
-    data.claims.emplace("sid", result.context().session_id);
-    data.bearer_format = "JWT";
-    return data;
+    const auto result = verifier_.Verify(token.token());
+    if (!result.ok() || result.context().user_id.empty()) {
+      return {AuthCheckResult::Status::kInvalidToken, {}, {}, HandlerErrorCode::kUnauthorized};
+    }
+    context.SetData(kPrincipal, result.context());
+    context.SetData(kAuthorizationHeader, std::string(authorization));
+    return {};
   }
+
+  bool SupportsUserAuth() const noexcept override { return true; }
 
  private:
   const ::auth::TokenVerifier& verifier_;
@@ -34,18 +41,12 @@ class JwtBearerChecker final
 
 }  // namespace
 
-JwtBearerCheckerComponent::JwtBearerCheckerComponent(
-    const userver::components::ComponentConfig& config,
-    const userver::components::ComponentContext& context)
-    : ComponentBase(config, context),
-      gateway_component_(context.FindComponent<GatewayComponent>()) {}
+JwtCheckerFactory::JwtCheckerFactory(const userver::components::ComponentContext& context)
+    : verifier_(context.FindComponent<GatewayComponent>().GetTokenVerifier()) {}
 
-std::unique_ptr<userver::chaotic::openapi::server::BearerAuthChecker>
-JwtBearerCheckerComponent::Create(
-    const userver::components::ComponentConfig&,
-    const userver::components::ComponentContext&) {
-  return std::make_unique<JwtBearerChecker>(
-      gateway_component_.GetTokenVerifier());
+userver::server::handlers::auth::AuthCheckerBasePtr JwtCheckerFactory::MakeAuthChecker(
+    const userver::server::handlers::auth::HandlerAuthConfig&) const {
+  return std::make_shared<JwtChecker>(verifier_);
 }
 
 }  // namespace gateway

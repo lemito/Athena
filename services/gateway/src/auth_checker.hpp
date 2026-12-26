@@ -1,30 +1,32 @@
 #pragma once
 
-#include <string_view>
+#include <string>
 
-#include <userver/chaotic/openapi/server/bearer_auth.hpp>
-#include <userver/components/component_base.hpp>
+#include <userver/server/handlers/auth/auth_checker_factory.hpp>
+#include <userver/server/request/storage_context.hpp>
 
-#include "gateway_components.hpp"
+#include <library/cpp/auth/token_verifier.hpp>
 
 namespace gateway {
 
-class JwtBearerCheckerComponent final
-    : public userver::components::ComponentBase,
-      public userver::chaotic::openapi::server::BearerAuthCheckerFactory {
+inline const userver::utils::AnyStorageDataTag<
+    userver::server::request::StorageContext, ::auth::AuthContext> kPrincipal;
+
+inline const userver::utils::AnyStorageDataTag<
+    userver::server::request::StorageContext, std::string> kAuthorizationHeader;
+
+class JwtCheckerFactory final
+    : public userver::server::handlers::auth::AuthCheckerFactoryBase {
  public:
-  static constexpr std::string_view kName = "jwt";
+  static constexpr std::string_view kAuthType = "jwt";
 
-  JwtBearerCheckerComponent(
-      const userver::components::ComponentConfig& config,
-      const userver::components::ComponentContext& context);
+  explicit JwtCheckerFactory(const userver::components::ComponentContext& context);
 
-  std::unique_ptr<userver::chaotic::openapi::server::BearerAuthChecker> Create(
-      const userver::components::ComponentConfig& config,
-      const userver::components::ComponentContext& context) override;
+  userver::server::handlers::auth::AuthCheckerBasePtr MakeAuthChecker(
+      const userver::server::handlers::auth::HandlerAuthConfig&) const override;
 
  private:
-  const GatewayComponent& gateway_component_;
+  const ::auth::TokenVerifier& verifier_;
 };
 
 }  // namespace gateway

@@ -1,42 +1,18 @@
-PYTHON_BIN := $(shell uv python find 3.12)
+.PHONY: all configure build test test-dev
 
-NPROC := $(shell nproc)
-
-LINK_JOBS := $(shell expr $(NPROC) / 2)
-ifeq ($(LINK_JOBS),0)
-LINK_JOBS := 1
-endif
-
-CC  := clang-22
-CXX := clang++-22
-
-.PHONY: all configure build clean
-
-all: configure build
+all: build
 
 configure:
-	cmake -B build \
-	-G Ninja \
-	-DCMAKE_C_COMPILER=$(CC) -DCMAKE_CXX_COMPILER=$(CXX) \
-	-DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld-22" \
-	-DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld-22" \
-	-DCMAKE_BUILD_TYPE=RelWithDebInfo \
-	-DCMAKE_JOB_POOLS="link_pool=$(LINK_JOBS)" \
-	-DCMAKE_JOB_POOL_LINK=link_pool \
-	-DUSERVER_PYTHON_PATH=$(PYTHON_BIN) \
-	-DPython3_EXECUTABLE=$(PYTHON_BIN) \
-	-DUSERVER_PIP_USE_UV=ON \
-	-DUSERVER_FORCE_DOWNLOAD_RE2=ON \
-	-DUSERVER_DOWNLOAD_PACKAGE_RE2=ON \
-	-DUSERVER_FORCE_DOWNLOAD_BOOST=ON \
-	-DUSERVER_FEATURE_STACKTRACE=OFF \
-	-S .
+	cmake --preset release
 
-build:
-	cmake --build build --parallel 2
+build: configure
+	cmake --build --preset release
 
-clean:
-	
+test: build
+	ctest --preset release
 
-start-test-*:
-	ctest --test-dir build/services/* -V
+test-dev: build
+	@test -n "$$YDB_ENDPOINT" || { echo 'Set YDB_ENDPOINT to an isolated dev database (host:port)'; exit 1; }
+	PYTHONDONTWRITEBYTECODE=1 ATHENA_NATIVE_E2E=1 \
+		cmake-build-release/venv-userver-default-clickhouse-kafka-ydb/bin/python3 \
+		-m pytest -p no:cacheprovider -q tests/integration/test_dev_flow.py

@@ -1,6 +1,7 @@
 #include "view.hpp"
 
 #include <exception>
+#include <auth_checker.hpp>
 #include <gateway_components.hpp>
 
 #include <clients/gateway/exceptions.hpp>
@@ -13,23 +14,20 @@ namespace handlers::gateway::links::post {
 
 Response View::Handle(Request&& request, Deps&& deps,
                       userver::server::request::RequestContext& context) {
-  auto& client = deps[::gateway::kGatewayDep];
-  const auto user_id = ::gateway::GetAuthenticatedUserId(context);
+  auto& client = deps[::gateway::kLinkWrites];
+  const auto* principal = context.GetDataOptional(::gateway::kPrincipal);
+  const auto* authorization = context.GetDataOptional(::gateway::kAuthorizationHeader);
+  if (!principal || principal->user_id.empty() || !authorization || authorization->empty()) {
+    return Response401{};
+  }
 
   const ::clients::gateway::links::post::Request client_request{
-      .x_user_id = user_id,
+      .Authorization = *authorization,
       .body =
           ::clients::gateway::CreateLinkRequest{
               .original_link = std::move(request.body.original_link),
           },
   };
-
-  try {
-    /**
-     * TODO: 
-     */
-  } catch (const std::exception& e) {
-  }
 
   try {
     const auto response = client.LinksPost(client_request);
@@ -42,6 +40,8 @@ Response View::Handle(Request&& request, Deps&& deps,
     };
   } catch (const ::clients::gateway::links::post::Response400&) {
     throw Response400{};
+  } catch (const ::clients::gateway::links::post::Response429&) {
+    return Response429{};
   } catch (const ::clients::gateway::links::post::Response401&) {
     throw Response401{};
   }

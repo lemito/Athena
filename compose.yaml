@@ -1,35 +1,61 @@
 services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8.16.34-alpine
+    profiles: [analytics]
+    mem_limit: 768m
+    cpus: 1
+    environment:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - ./deploy/clickhouse/init.sql:/docker-entrypoint-initdb.d/01-athena.sql:ro
+      - ./deploy/clickhouse/config.xml:/etc/clickhouse-server/config.d/athena.xml:ro
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [data]
+    restart: unless-stopped
+
   ydb:
-    image: ydbplatform/local-ydb:latest
-    container_name: ydb
-    hostname: ydb-local
-    platform: linux/amd64
-    ports:
-      - "2135:2135"
-      - "2136:2136"
-      - "8765:8765"
+    image: ydbplatform/local-ydb@sha256:9e46fd45875551a75bcf34d0bb9ca0baa1d8763a4ccf2070af45f4467c4b7402
+    mem_limit: 1536m
+    cpus: 2
+    hostname: ydb
     volumes:
       - ydb_data:/ydb_data
-      - ./deploy/ydb/init.d:/init.d
     environment:
       GRPC_PORT: 2136
       MON_PORT: 8765
-      YDB_USE_IN_MEMORY_PDISKS: "1"
+    networks: [data]
     restart: unless-stopped
+
+  migrate:
+    build:
+      context: .
+      dockerfile: deploy/ydb/Dockerfile
+    environment:
+      YDB_ENDPOINT: grpc://ydb:2136
+      YDB_DATABASE: /local
+    depends_on:
+      ydb:
+        condition: service_started
+    networks: [data]
 
   kafka:
     image: apache/kafka:3.9.1
-    container_name: kafka
+    mem_limit: 768m
+    cpus: 1
     hostname: kafka
-    ports:
-      - "9092:9092"
     environment:
+      KAFKA_HEAP_OPTS: "-Xms128m -Xmx256m"
       CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
-      KAFKA_LISTENERS: CONTROLLER://:9093,INTERNAL://:9094,EXTERNAL://:9092
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9094,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT
+      KAFKA_LISTENERS: CONTROLLER://:9093,INTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9094
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
@@ -41,23 +67,93 @@ services:
     volumes:
       - kafka_data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9094", "--list"]
       interval: 5s
       timeout: 5s
       retries: 20
+    networks: [data]
+    restart: unless-stopped
+
+  kafka_topics:
+    image: apache/kafka:3.9.1
+    mem_limit: 256m
+    environment:
+      KAFKA_HEAP_OPTS: "-Xms64m -Xmx128m"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for topic in athena.auth.user-registered.v1 athena.link.clicked.v1; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9094 --create \
+            --if-not-exists --topic "$$topic" --partitions 3 --replication-factor 1
+        done
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks: [data]
+
+  auth:
+    image: ${ATHENA_AUTH_IMAGE:-athena-auth:local}
+    environment:
+      ATHENA_REGISTRATION_MODE: ${ATHENA_REGISTRATION_MODE:-invite}
+      YDB_ENDPOINT: ydb:2136
+      YDB_DATABASE: /local
+      ATHENA_AUTH_PRIVATE_KEY: ${ATHENA_AUTH_PRIVATE_KEY:-}
+      ATHENA_AUTH_PUBLIC_KEY: ${ATHENA_AUTH_PUBLIC_KEY:-}
+      ATHENA_KAFKA_ENABLED: "true"
+      SECDIST_CONFIG: '{"kafka_settings":{"kafka-producer":{"brokers":"kafka:9094","username":"","password":""}}}'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [services, data]
+    restart: unless-stopped
+
+  link_short:
+    image: ${ATHENA_LINK_SHORT_IMAGE:-athena-link-short:local}
+    environment:
+      YDB_ENDPOINT: ydb:2136
+      YDB_DATABASE: /local
+      ATHENA_PUBLIC_URL: ${ATHENA_PUBLIC_ORIGIN:-http://localhost:8082}
+      ATHENA_AUTH_PUBLIC_KEY: ${ATHENA_AUTH_PUBLIC_KEY:-}
+      ATHENA_KAFKA_ENABLED: "true"
+      ATHENA_ANALYTICS_ENABLED: ${ATHENA_ANALYTICS_ENABLED:-false}
+      ATHENA_ANALYTICS_CONSUMER_ENABLED: ${ATHENA_ANALYTICS_ENABLED:-false}
+      SECDIST_CONFIG: '{"kafka_settings":{"kafka-producer":{"brokers":"kafka:9094","username":"","password":""},"kafka-consumer":{"brokers":"kafka:9094","username":"","password":""},"kafka-consumer-analytics":{"brokers":"kafka:9094","username":"","password":""}},"clickhouse_settings":{"clickhouse-reader":{"hosts":["clickhouse"],"port":9000,"user":"athena_reader","password":"","dbname":"athena"},"clickhouse-writer":{"hosts":["clickhouse"],"port":9000,"user":"athena_writer","password":"","dbname":"athena"}}}'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [services, data]
+    restart: unless-stopped
+
+  gateway:
+    image: ${ATHENA_GATEWAY_IMAGE:-athena-gateway:local}
+    environment:
+      LINK_SHORT_URL: http://link_short:8080
+      AUTH_URL: http://auth:8090
+      ATHENA_AUTH_PUBLIC_KEY: ${ATHENA_AUTH_PUBLIC_KEY:-}
+      ATHENA_PUBLIC_ORIGIN: ${ATHENA_PUBLIC_ORIGIN:-http://localhost:8082}
+      ATHENA_REGISTRATION_MODE: ${ATHENA_REGISTRATION_MODE:-invite}
+    depends_on: [auth, link_short]
+    networks: [ingress, services]
     restart: unless-stopped
 
   envoy:
-    image: envoyproxy/envoy:v1.31-latest
-    container_name: envoy
+    image: envoyproxy/envoy:v1.31.2
     ports:
-      - "8082:10000"
+      - "${ATHENA_LISTEN_ADDRESS:-127.0.0.1}:${ATHENA_HTTP_PORT:-8082}:10000"
     volumes:
       - ./deploy/envoy/envoy.yaml:/etc/envoy/envoy.yaml:ro
+    depends_on: [gateway]
+    networks: [ingress]
     restart: unless-stopped
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
 
 volumes:
+  clickhouse_data:
   ydb_data:
   kafka_data:
+
+networks:
+  ingress:
+  services:
+    internal: true
+  data:
+    internal: true

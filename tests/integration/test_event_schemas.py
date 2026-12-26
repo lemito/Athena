@@ -30,7 +30,7 @@ def valid_event():
         'occurred_at': '2026-11-29T17:00:00Z',
         'aggregate_type': 'user',
         'aggregate_id': 'user-1',
-        'payload': {'user_id': 'user-1', 'email': 'user@example.com'},
+        'payload': {'user_id': 'user-1'},
     }
 
 

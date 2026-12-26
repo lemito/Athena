@@ -6,9 +6,78 @@ components_manager:
         fs-task-processor:
             worker_threads: $worker-fs-threads
 
+        producer-task-processor:
+            thread_name: kafka-prod
+            worker_threads: 1
+
     default_task_processor: main-task-processor
 
     components:
+        clickhouse-reader:
+            load-enabled#env: ATHENA_ANALYTICS_ENABLED
+            load-enabled#fallback: false
+            initial_pool_size: 1
+            max_pool_size: 2
+            queue_timeout: 1s
+            use_secure_connection: false
+
+        clickhouse-writer:
+            load-enabled#env: ATHENA_ANALYTICS_ENABLED
+            load-enabled#fallback: false
+            initial_pool_size: 1
+            max_pool_size: 1
+            queue_timeout: 1s
+            use_secure_connection: false
+
+        link-analytics:
+            enabled#env: ATHENA_ANALYTICS_ENABLED
+            enabled#fallback: false
+
+        kafka-consumer-analytics:
+            load-enabled#env: ATHENA_ANALYTICS_CONSUMER_ENABLED
+            load-enabled#fallback: false
+            consumer-task-processor: main-task-processor
+            consumer-blocking-task-processor: fs-task-processor
+            group_id: athena-link-analytics-v1
+            topics: [athena.link.clicked.v1]
+            auto_offset_reset: smallest
+            max_batch_size: 100
+            poll_timeout: 500ms
+            restart_after_failure_delay: 2s
+            security_protocol: PLAINTEXT
+
+        analytics-consumer:
+            load-enabled#env: ATHENA_ANALYTICS_CONSUMER_ENABLED
+            load-enabled#fallback: false
+
+        kafka-consumer:
+            load-enabled#env: ATHENA_KAFKA_ENABLED
+            load-enabled#fallback: false
+            consumer-task-processor: main-task-processor
+            consumer-blocking-task-processor: fs-task-processor
+            group_id: athena-link-clicks
+            topics: [athena.link.clicked.v1]
+            auto_offset_reset: smallest
+            max_batch_size: 10
+            poll_timeout: 500ms
+            security_protocol: PLAINTEXT
+
+        click-consumer:
+            load-enabled#env: ATHENA_KAFKA_ENABLED
+            load-enabled#fallback: false
+
+        kafka-producer:
+            load-enabled#env: ATHENA_KAFKA_ENABLED
+            load-enabled#fallback: false
+            delivery_timeout: 5s
+            queue_buffering_max: 50ms
+            enable_idempotence: true
+            security_protocol: PLAINTEXT
+
+        outbox:
+            load-enabled#env: ATHENA_KAFKA_ENABLED
+            load-enabled#fallback: false
+            kind: links
         server:
             listener:
                 port: $server-port
@@ -27,9 +96,15 @@ components_manager:
                     # max_pool_size: 10
                     # min_pool_size: 5
 
-        link-repository: {}
+        link-repository:
+            public-url: $public-url
+            max-links-per-owner#env: ATHENA_LINK_QUOTA
+            max-links-per-owner#fallback: 1000
 
-        link-service: {}
+        link-service:
+            public-key: $auth-public-key
+            issuer: $auth-issuer
+            audience: $auth-audience
 
         chaotic-openapi-factories: {}
 
@@ -44,6 +119,10 @@ components_manager:
 
         default-secdist-provider:
             config: secure_data.json
+            missing-ok: true
+            environment-secrets-key: SECDIST_CONFIG
+
+        secdist: {}
 
         dynamic-config:
             defaults:
@@ -55,7 +134,7 @@ components_manager:
 
         http-client:
         http-client-core:
-            load-enabled: $is-testing
+            load-enabled: true
             fs-task-processor: fs-task-processor
 
         dns-client:
@@ -67,6 +146,12 @@ components_manager:
             method: POST
             task_processor: main-task-processor
 
+        handler-readiness:
+            path: /ready
+            method: GET
+            task_processor: main-task-processor
+            probe-query: "SELECT clicks FROM `links` LIMIT 1; SELECT event_id FROM `link_outbox` LIMIT 1"
+
         handler-ping:
             path: /ping
             method: GET
@@ -74,11 +159,19 @@ components_manager:
             throttling_enabled: false
             url_trailing_slash: strict-match
 
+        handler-links-get:
+            task_processor: main-task-processor
+
         handler-links-post:
             task_processor: main-task-processor
 
         handler-links-short_code-delete:
             task_processor: main-task-processor
+
+        handler-links-short_code-analytics-get:
+            task_processor: main-task-processor
+            request_headers_size_log_limit: 0
+            response_data_size_log_limit: 0
 
         handler-short_code-get:
             task_processor: main-task-processor

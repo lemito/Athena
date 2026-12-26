@@ -8,7 +8,16 @@ server-port: 8080
 
 grpc-server-port: 8081
 
-link-short-url: http://localhost:9999  # overridden by conftest userver_config_hook
-auth-public-key: ""
+link-short-url#env: LINK_SHORT_URL
+link-short-url#fallback: http://localhost:9999  # overridden by conftest userver_config_hook
+auth-public-key#env: ATHENA_AUTH_PUBLIC_KEY
+auth-public-key#fallback: ""
 auth-issuer: athena-auth
 auth-audience: athena-gateway
+auth-url#env: AUTH_URL
+auth-url#fallback: http://localhost:8090
+public-origin#env: ATHENA_PUBLIC_ORIGIN
+public-origin#fallback: http://localhost:8082
+registration-mode: invite
+web-dir#env: ATHENA_WEB_DIR
+web-dir#fallback: services/gateway/web

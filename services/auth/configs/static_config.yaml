@@ -3,13 +3,67 @@ components_manager:
         main-task-processor:
             worker_threads: 2
 
+        password-task-processor:
+            thread_name: passwd
+            worker_threads: 2
+
         fs-task-processor:
+            worker_threads: 1
+
+        producer-task-processor:
+            thread_name: kafka-prod
             worker_threads: 1
 
     default_task_processor: main-task-processor
 
     components:
+        kafka-producer:
+            load-enabled#env: ATHENA_KAFKA_ENABLED
+            load-enabled#fallback: false
+            delivery_timeout: 5s
+            queue_buffering_max: 50ms
+            enable_idempotence: true
+            security_protocol: PLAINTEXT
+
+        outbox:
+            load-enabled#env: ATHENA_KAFKA_ENABLED
+            load-enabled#fallback: false
+            kind: auth
+        chaotic-openapi-factories: {}
+
+        handler-register:
+            task_processor: main-task-processor
+            request_body_size_log_limit: 0
+            response_data_size_log_limit: 0
+            request_headers_size_log_limit: 0
+            max_request_size: 16384
+        handler-login:
+            task_processor: main-task-processor
+            request_body_size_log_limit: 0
+            response_data_size_log_limit: 0
+            request_headers_size_log_limit: 0
+            max_request_size: 16384
+        handler-refresh:
+            task_processor: main-task-processor
+            request_body_size_log_limit: 0
+            response_data_size_log_limit: 0
+            request_headers_size_log_limit: 0
+            max_request_size: 16384
+        handler-logout:
+            task_processor: main-task-processor
+            request_body_size_log_limit: 0
+            response_data_size_log_limit: 0
+            request_headers_size_log_limit: 0
+            max_request_size: 16384
+        handler-get-current-user:
+            task_processor: main-task-processor
+            request_body_size_log_limit: 0
+            response_data_size_log_limit: 0
+            request_headers_size_log_limit: 0
+            max_request_size: 16384
+
         auth-service:
+            registration-mode: $registration-mode
             private-key: $auth-private-key
             public-key: $auth-public-key
             issuer: $auth-issuer
@@ -28,6 +82,8 @@ components_manager:
 
         default-secdist-provider:
             config: secure_data.json
+            missing-ok: true
+            environment-secrets-key: SECDIST_CONFIG
         secdist: {}
 
         server:
@@ -61,6 +117,12 @@ components_manager:
             path: /tests/{action}
             method: POST
             task_processor: main-task-processor
+
+        handler-readiness:
+            path: /ready
+            method: GET
+            task_processor: main-task-processor
+            probe-query: "SELECT id FROM `auth_users` LIMIT 1; SELECT family_id FROM `auth_refresh_sessions` LIMIT 1; SELECT event_id FROM `auth_outbox` LIMIT 1"
 
         handler-ping:
             path: /ping

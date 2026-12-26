@@ -27,7 +27,7 @@ struct AuthTokens final {
   int expires_in{900};
 };
 
-enum class AuthError { kInvalid, kConflict, kUnauthorized };
+enum class AuthError { kInvalid, kInvalidInvite, kConflict, kUnauthorized, kForbidden };
 
 class AuthException final : public std::runtime_error {
  public:
@@ -49,7 +49,8 @@ class AuthServiceComponent final : public userver::components::ComponentBase {
 
   static userver::yaml_config::Schema GetStaticConfigSchema();
 
-  AuthTokens Register(std::string_view email, std::string_view password);
+  AuthTokens Register(std::string_view email, std::string_view password,
+                      std::string_view invite_code);
   AuthTokens Login(std::string_view email, std::string_view password);
   AuthTokens Refresh(std::string_view refresh_token);
   void Logout(std::string_view refresh_token);
@@ -65,19 +66,21 @@ class AuthServiceComponent final : public userver::components::ComponentBase {
   std::string HashPassword(std::string_view password, std::string_view salt) const;
   std::string HashToken(std::string_view token) const;
   std::string NewOpaqueToken() const;
-  AuthTokens IssueTokens(const Account& account, std::string_view family_id = {});
+  AuthTokens IssueTokens(const Account& account);
+  std::string SignAccessToken(const UserRecord& user, const std::string& session_id) const;
   Account FindAccountByEmail(std::string_view email) const;
-  Account FindAccountById(std::string_view id) const;
-  void StoreAccount(const Account& account);
-  void StoreRefreshToken(std::string_view token_hash, std::string_view user_id,
-                         std::string_view session_id, std::string_view family_id);
-  void RevokeFamily(std::string_view family_id);
+  void StoreAccount(const Account& account, std::string_view invite_hash);
+  static void StoreRefreshToken(userver::ydb::TxActor& tx, std::string_view token_hash,
+                                std::string_view user_id, std::string_view session_id,
+                                std::string_view family_id);
 
+  userver::engine::TaskProcessor& password_processor_;
   std::shared_ptr<userver::ydb::TableClient> table_client_;
   std::string private_key_;
   std::string public_key_;
   std::string issuer_;
   std::string audience_;
+  std::string registration_mode_;
 };
 
 extern const deps::FactoryTag<AuthServiceComponent&> kAuthServiceDep;
