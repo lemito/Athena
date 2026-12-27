@@ -7,6 +7,7 @@ include_directories(src)
 add_library(
     ${PROJECT_NAME}_objs OBJECT
     src/auth_service_component.cpp
+    src/workspace.cpp
 )
 target_link_libraries(${PROJECT_NAME}_objs PUBLIC userver::core userver::ydb athena_auth athena_events)
 

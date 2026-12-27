@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'">
+  <title>AgentHub · Athena</title>
+  <link rel="stylesheet" href="/assets/links.css">
+  <script src="/assets/agenthub.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><h1>AgentHub</h1><a href="/">Athena</a></header>
+    <p id="hub-status" role="status">Connecting…</p>
+    <p id="hub-login" hidden><a href="/">Sign in to Athena</a>, then return to AgentHub.</p>
+    <section id="hub-content" hidden>
+      <div class="list-heading"><h2>Devices</h2><button id="hub-reload" type="button">Refresh</button></div>
+      <ul id="hub-devices" aria-label="Registered devices"></ul>
+      <button id="hub-more-devices" type="button" hidden>More devices</button>
+      <h2>Sessions</h2>
+      <ul id="hub-sessions" aria-label="Sessions"></ul>
+      <button id="hub-more-sessions" type="button" hidden>More sessions</button>
+      <h2 id="hub-history-title">Session history</h2>
+      <ol id="hub-events" aria-label="Session events"></ol>
+      <button id="hub-more-events" type="button" hidden>More events</button>
+    </section>
+  </main>
+</body>
+</html>

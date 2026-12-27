@@ -1,0 +1,507 @@
+openapi: 3.0.3
+info:
+  title: Athena AgentHub Personal API
+  version: 0.1.0
+  description: Initial device registry and durable event journal. All operations require
+    a user access JWT. Session writes also require the device token. Personal workspace
+    resolution uses the auth service contract.
+paths:
+  /api/v1/devices:
+    get:
+      operationId: listDevices
+      summary: List personal workspace devices
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DevicePage'
+        '400': &id001
+          description: Invalid input
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401': &id002
+          description: Missing or invalid bearer. Response body may be produced by
+            ingress or gateway.. Response body may be produced by ingress or gateway..
+            Response body may be produced by ingress or gateway.. Response body may
+            be produced by ingress or gateway.. Response body may be produced by ingress
+            or gateway.. Response body may be produced by ingress or gateway.. Response
+            body may be produced by ingress or gateway.
+        '403': &id003
+          description: Membership or device permission denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404': &id004
+          description: Resource absent in this workspace
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409': &id005
+          description: ID conflict or sequence gap
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413': &id006
+          description: Event too large. Response body may be produced by ingress or
+            gateway.. Response body may be produced by ingress or gateway.. Response
+            body may be produced by ingress or gateway.. Response body may be produced
+            by ingress or gateway.. Response body may be produced by ingress or gateway..
+            Response body may be produced by ingress or gateway.. Response body may
+            be produced by ingress or gateway.
+        '503': &id007
+          description: Dependency unavailable. Response body may be produced by ingress
+            or gateway.. Response body may be produced by ingress or gateway.. Response
+            body may be produced by ingress or gateway.. Response body may be produced
+            by ingress or gateway.. Response body may be produced by ingress or gateway..
+            Response body may be produced by ingress or gateway.. Response body may
+            be produced by ingress or gateway.
+      parameters:
+      - in: query
+        name: after
+        required: false
+        schema: &id008
+          type: string
+          pattern: ^[0-9a-f]{32}$
+    post:
+      operationId: registerDevice
+      summary: Register a device with a client-generated ID
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistrationResult'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '413': *id006
+        '503': *id007
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceCreated'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceRegistration'
+      description: Repeating the same ID and metadata returns 200 without the device
+        token. Changed metadata or a revoked ID returns 409. If the first response
+        is lost, revoke the device and register a fresh ID.
+  /api/v1/devices/{device}:
+    delete:
+      operationId: revokeDevice
+      summary: Permanently revoke a device; repeated revocation returns 204
+      security:
+      - bearerAuth: []
+      responses:
+        '204':
+          description: Revoked
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '413': *id006
+        '503': *id007
+      parameters:
+      - in: path
+        name: device
+        required: true
+        schema: *id008
+  /api/v1/sessions:
+    get:
+      operationId: listSessions
+      summary: List personal workspace sessions
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionPage'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '413': *id006
+        '503': *id007
+      parameters:
+      - in: query
+        name: after
+        required: false
+        schema: *id008
+    post:
+      operationId: createSession
+      summary: Create a session with a client-generated ID
+      security:
+      - bearerAuth: []
+        deviceToken: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistrationResult'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '413': *id006
+        '503': *id007
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegistrationResult'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionInput'
+  /api/v1/sessions/{session}/events:
+    get:
+      operationId: listEvents
+      summary: Read ordered session events after a sequence number
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventPage'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '413': *id006
+        '503': *id007
+      parameters:
+      - in: path
+        name: session
+        required: true
+        schema: *id008
+      - in: query
+        name: after
+        required: false
+        schema:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 9000000000000000
+          default: 0
+    post:
+      operationId: appendEvent
+      summary: Append the next event or acknowledge an identical retry
+      security:
+      - bearerAuth: []
+        deviceToken: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventReceipt'
+        '400': *id001
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '413': *id006
+        '503': *id007
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventReceipt'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Event'
+      parameters:
+      - in: path
+        name: session
+        required: true
+        schema: *id008
+      description: Sequences start at 1 and increase by one per session. Gaps, changed
+        retries, and event ID reuse return 409. Identical retries return 200. Payload
+        comparison uses the server JSON serialization. The device must be active and
+        assigned to this session. Membership is checked through auth for every request.
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    deviceToken:
+      type: apiKey
+      in: header
+      name: X-Device-Token
+  schemas:
+    DeviceRegistration:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - platform
+      - agent_version
+      properties:
+        id: *id008
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        platform:
+          type: string
+          minLength: 1
+          maxLength: 100
+        agent_version:
+          type: string
+          minLength: 1
+          maxLength: 100
+    Device:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - workspace_id
+      - name
+      - platform
+      - agent_version
+      - revoked
+      - created_at
+      properties:
+        id: *id008
+        workspace_id:
+          type: string
+          minLength: 1
+          maxLength: 100
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        platform:
+          type: string
+          minLength: 1
+          maxLength: 100
+        agent_version:
+          type: string
+          minLength: 1
+          maxLength: 100
+        revoked:
+          type: boolean
+        created_at:
+          type: integer
+          format: int64
+          description: UTC microseconds since Unix epoch
+    RegistrationResult:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - workspace_id
+      properties:
+        id: *id008
+        workspace_id:
+          type: string
+          minLength: 1
+          maxLength: 100
+    SessionInput:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - device_id
+      - title
+      - provider
+      properties:
+        id: *id008
+        device_id: *id008
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        provider:
+          type: string
+          enum:
+          - codex
+          - claude-code
+    Session:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - workspace_id
+      - device_id
+      - title
+      - provider
+      - last_sequence
+      - created_at
+      properties:
+        id: *id008
+        workspace_id:
+          type: string
+          minLength: 1
+          maxLength: 100
+        device_id: *id008
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        provider:
+          type: string
+          enum:
+          - codex
+          - claude-code
+        last_sequence:
+          type: integer
+          format: int64
+        created_at:
+          type: integer
+          format: int64
+          description: UTC microseconds since Unix epoch
+    Event:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - sequence
+      - kind
+      - payload
+      properties:
+        id: *id008
+        sequence:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9000000000000000
+        kind:
+          type: string
+          enum:
+          - message
+          - tool_call
+          - tool_result
+          - status
+          - error
+          - usage
+        payload:
+          type: object
+          additionalProperties: true
+          description: At most 16384 bytes when serialized as UTF-8 JSON. Request
+            body at most 32768 bytes.
+    EventReceipt:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - sequence
+      properties:
+        id: *id008
+        sequence:
+          type: integer
+          format: int64
+    Error:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      properties:
+        code:
+          type: string
+    DeviceCreated:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - workspace_id
+      - device_token
+      properties:
+        id: *id008
+        workspace_id:
+          type: string
+          minLength: 1
+          maxLength: 100
+        device_token:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          description: Returned once. Store privately. Owner bearer is also required
+            for ingestion.
+    DevicePage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - next_after
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/Device'
+        next_after:
+          type: string
+          description: Last ID for the next page, empty at end
+    SessionPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - next_after
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/Session'
+        next_after:
+          type: string
+          description: Last ID for the next page, empty at end
+    EventPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - next_after
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/Event'
+        next_after:
+          type: integer
+          format: int64
+          description: Last returned sequence or the supplied after value on an empty
+            page

@@ -1,3 +1,4 @@
+#include "workspace.hpp"
 #include "auth_service_component.hpp"
 
 #include <jwt-cpp/jwt.h>
@@ -173,6 +174,7 @@ void AuthServiceComponent::StoreAccount(const Account& account,
             "WHERE code_hash = $code_hash"),
         "$code_hash", userver::ydb::Utf8{std::string(invite_hash)}, "$used_at", now,
         "$used_by", userver::ydb::Utf8{account.user.id});
+    EnsurePersonalWorkspace(tx, account.user.id);
     athena::events::RecordEvent(tx, athena::events::OutboxKind::kAuth, event_id,
                                 account.user.id, now);
     return userver::ydb::TxAction::kCommit;
@@ -282,6 +284,21 @@ AuthTokens AuthServiceComponent::Register(std::string_view email,
   account.password_hash = HashPassword(password, account.salt);
   StoreAccount(account, invite_hash);
   return IssueTokens(account);
+}
+
+std::string AuthServiceComponent::GetPersonalWorkspace(std::string_view user_id) {
+  std::string id;
+  table_client_->RetryTx("personal_workspace", {.retries = 3}, [&](userver::ydb::TxActor& tx) {
+    auto users = tx.Execute(
+        userver::ydb::Query("DECLARE $id AS Utf8; SELECT id FROM `auth_users` WHERE id = $id"),
+        "$id", userver::ydb::Utf8{std::string(user_id)});
+    if (users.GetCursor(0).empty()) {
+      throw AuthException(AuthError::kForbidden, "account missing");
+    }
+    id = EnsurePersonalWorkspace(tx, user_id);
+    return userver::ydb::TxAction::kCommit;
+  });
+  return id;
 }
 
 AuthTokens AuthServiceComponent::Login(std::string_view email,

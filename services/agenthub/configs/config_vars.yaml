@@ -1,0 +1,12 @@
+auth-public-key#env: ATHENA_AUTH_PUBLIC_KEY
+auth-public-key#fallback: ""
+auth-issuer: athena-auth
+auth-audience: athena-gateway
+server-port: 8093
+logger-level: info
+ydb-endpoint#env: YDB_ENDPOINT
+ydb-endpoint#fallback: localhost:2136
+ydb-database#env: YDB_DATABASE
+ydb-database#fallback: /local
+auth-url#env: AUTH_URL
+auth-url#fallback: http://localhost:8090

@@ -15,6 +15,7 @@ add_library(
     src/auth_checker.cpp
     src/auth_proxy.cpp
     src/notes_proxy.cpp
+    src/agenthub_proxy.cpp
     src/readiness.cpp
 )
 target_link_libraries(

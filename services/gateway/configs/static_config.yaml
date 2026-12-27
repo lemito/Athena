@@ -222,3 +222,51 @@ components_manager:
             public-key: $auth-public-key
             issuer: $auth-issuer
             audience: $auth-audience
+
+        handler-agenthub-devices:
+            path: /api/v1/devices
+            method: GET,POST
+            task_processor: main-task-processor
+            agenthub-url: $agenthub-url
+            auth:
+                types: [jwt]
+            request_body_size_log_limit: 0
+            response_data_size_log_limit: 0
+            request_headers_size_log_limit: 0
+            max_request_size: 40000
+
+        handler-agenthub-device:
+            path: /api/v1/devices/{device}
+            method: DELETE
+            task_processor: main-task-processor
+            agenthub-url: $agenthub-url
+            auth:
+                types: [jwt]
+            request_body_size_log_limit: 0
+            response_data_size_log_limit: 0
+            request_headers_size_log_limit: 0
+            max_request_size: 40000
+
+        handler-agenthub-sessions:
+            path: /api/v1/sessions
+            method: GET,POST
+            task_processor: main-task-processor
+            agenthub-url: $agenthub-url
+            auth:
+                types: [jwt]
+            request_body_size_log_limit: 0
+            response_data_size_log_limit: 0
+            request_headers_size_log_limit: 0
+            max_request_size: 40000
+
+        handler-agenthub-events:
+            path: /api/v1/sessions/{session}/events
+            method: GET,POST
+            task_processor: main-task-processor
+            agenthub-url: $agenthub-url
+            auth:
+                types: [jwt]
+            request_body_size_log_limit: 0
+            response_data_size_log_limit: 0
+            request_headers_size_log_limit: 0
+            max_request_size: 40000

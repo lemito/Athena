@@ -1,0 +1,44 @@
+openapi: 3.0.3
+info:
+  title: Athena Personal Workspace API
+  version: '0.1.0'
+paths:
+  /auth/workspace:
+    get:
+      operationId: getPersonalWorkspace
+      summary: Get or provision the authenticated account's personal workspace
+      description: Checks current ownership and active membership in a serializable transaction.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Personal workspace
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id, owner_id, kind, role]
+                properties:
+                  id:
+                    type: string
+                  owner_id:
+                    type: string
+                  kind:
+                    type: string
+                    enum: [personal]
+                  role:
+                    type: string
+                    enum: [Owner]
+        '401':
+          description: Missing or invalid bearer token
+        '403':
+          description: Account missing, ownership mismatch or membership revoked
+        '503':
+          description: Workspace storage unavailable
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

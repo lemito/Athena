@@ -317,3 +317,113 @@ async def test_legacy_refresh_session_gets_a_family(service_client, _ydb_client)
         '/auth/refresh', json={'refresh_token': first.json()['refresh_token']},
     )
     assert fresh.status == 401
+
+
+async def test_personal_workspace_registration_and_isolation(service_client, _ydb_client):
+    _, alice = await _register(service_client, _ydb_client)
+    _, bob = await _register(service_client, _ydb_client)
+    workspaces = []
+    for account in (alice, bob):
+        headers = {'Authorization': f"Bearer {account['access_token']}",
+                   'x-user-id': bob['user']['id']}
+        response = await service_client.get('/auth/workspace', headers=headers)
+        assert response.status == 200
+        workspace = response.json()
+        assert workspace['owner_id'] == account['user']['id']
+        assert workspace['role'] == 'Owner'
+        assert workspace['kind'] == 'personal'
+        repeated = await service_client.get('/auth/workspace', headers=headers)
+        assert repeated.json() == workspace
+        workspaces.append(workspace['id'])
+    assert workspaces[0] != workspaces[1]
+    response = await service_client.get('/auth/workspace')
+    assert response.status == 401
+    response = await service_client.get('/auth/workspace', headers={'Authorization': 'Bearer invalid'})
+    assert response.status == 401
+
+
+async def test_workspace_backfill_and_revoked_membership(service_client, _ydb_client):
+    _, account = await _register(service_client, _ydb_client)
+    user_id = account['user']['id']
+    workspace_id = 'personal-' + user_id
+    headers = {'Authorization': f"Bearer {account['access_token']}"}
+    # Reproduce an account created before workspace provisioning existed.
+    _ydb_client.execute(
+        f'DELETE FROM `workspace_members` WHERE workspace_id = "{workspace_id}"u; '
+        f'DELETE FROM `workspaces` WHERE id = "{workspace_id}"u;',
+    )
+    response = await service_client.get('/auth/workspace', headers=headers)
+    assert response.status == 200
+    assert response.json()['id'] == workspace_id
+    _ydb_client.execute(
+        f'UPDATE `workspace_members` SET active = false WHERE workspace_id = "{workspace_id}"u;',
+    )
+    response = await service_client.get('/auth/workspace', headers=headers)
+    assert response.status == 403
+    row = _ydb_client.execute(
+        f'SELECT active FROM `workspace_members` WHERE workspace_id = "{workspace_id}"u',
+    )[0].rows[0]
+    assert row['active'] is False
+
+
+async def test_registration_provisions_workspace_atomically(service_client, _ydb_client):
+    _, account = await _register(service_client, _ydb_client)
+    user_id = account['user']['id']
+    rows = _ydb_client.execute(
+        f'SELECT owner_id FROM `workspaces` WHERE id = "personal-{user_id}"u',
+    )[0].rows
+    assert len(rows) == 1
+    assert rows[0]['owner_id'] == user_id
+
+
+async def test_workspace_ownership_mismatch_is_not_repaired(service_client, _ydb_client):
+    _, alice = await _register(service_client, _ydb_client)
+    _, bob = await _register(service_client, _ydb_client)
+    workspace_id = 'personal-' + alice['user']['id']
+    _ydb_client.execute(
+        f'UPDATE `workspaces` SET owner_id = "{bob["user"]["id"]}"u '
+        f'WHERE id = "{workspace_id}"u',
+    )
+    response = await service_client.get('/auth/workspace', headers={
+        'Authorization': f"Bearer {alice['access_token']}",
+    })
+    assert response.status == 403
+
+
+async def test_concurrent_legacy_workspace_provisioning(service_client, _ydb_client):
+    _, account = await _register(service_client, _ydb_client)
+    workspace_id = 'personal-' + account['user']['id']
+    _ydb_client.execute(
+        f'DELETE FROM `workspace_members` WHERE workspace_id = "{workspace_id}"u; '
+        f'DELETE FROM `workspaces` WHERE id = "{workspace_id}"u;',
+    )
+    responses = await asyncio.gather(*[
+        service_client.get('/auth/workspace', headers={
+            'Authorization': f"Bearer {account['access_token']}",
+        }) for _ in range(2)
+    ])
+    assert all(response.status == 200 for response in responses)
+    assert responses[0].json() == responses[1].json()
+
+
+async def test_operator_workspace_backfill(service_client, _ydb_client):
+    _, account = await _register(service_client, _ydb_client)
+    workspace_id = 'personal-' + account['user']['id']
+    _ydb_client.execute(
+        f'DELETE FROM `workspace_members` WHERE workspace_id = "{workspace_id}"u; '
+        f'DELETE FROM `workspaces` WHERE id = "{workspace_id}"u;',
+    )
+    module = runpy.run_path(str(Path(__file__).parents[1] / 'tools/backfill_workspaces.py'))
+    assert module['provision'](_ydb_client.session, account['user']['id']) is True
+    assert module['provision'](_ydb_client.session, account['user']['id']) is False
+
+    class Pool:
+        def retry_operation_sync(self, callback):
+            return callback(_ydb_client.session)
+
+    assert module['backfill'](Pool()) == {'checked': 1, 'created': 0}
+    _ydb_client.execute(
+        f'UPDATE `workspace_members` SET active = false WHERE workspace_id = "{workspace_id}"u;',
+    )
+    with pytest.raises(ValueError, match='revoked'):
+        module['provision'](_ydb_client.session, account['user']['id'])

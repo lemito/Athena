@@ -51,6 +51,7 @@ class AuthServiceComponent final : public userver::components::ComponentBase {
 
   AuthTokens Register(std::string_view email, std::string_view password,
                       std::string_view invite_code);
+  std::string GetPersonalWorkspace(std::string_view user_id);
   AuthTokens Login(std::string_view email, std::string_view password);
   AuthTokens Refresh(std::string_view refresh_token);
   void Logout(std::string_view refresh_token);

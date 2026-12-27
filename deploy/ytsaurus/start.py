@@ -11,6 +11,16 @@ from yt.environment.api import LocalYtConfig
 import yt.yson as yson
 
 
+class NativeBootstrapYtInstance(YTInstance):
+    """Initialize the local cluster through its native administrative client."""
+
+    def create_client(self):
+        # The pinned HTTP factory assumes the standard admin user, which is
+        # disabled here. Internal initialization already supports the native
+        # client used by bootstrap_operator. External HTTP authentication stays on.
+        return self.create_native_client()
+
+
 def main():
     token = os.environ['ATHENA_YT_ADMIN_TOKEN']
     if len(token) < 24:
@@ -29,7 +39,7 @@ def main():
         local_cypress_dir='/var/lib/yt/local-cypress',
         enable_debug_logging=False,
     )
-    environment = YTInstance(
+    environment = NativeBootstrapYtInstance(
         str(directory), config, preserve_working_dir=True,
         ytserver_all_path='/usr/bin/ytserver-all',
     )

@@ -62,6 +62,15 @@ components_manager:
             request_headers_size_log_limit: 0
             max_request_size: 16384
 
+        handler-personal-workspace:
+            request_body_size_log_limit: 0
+            max_request_size: 16384
+            path: /auth/workspace
+            method: GET
+            task_processor: main-task-processor
+            request_headers_size_log_limit: 0
+            response_data_size_log_limit: 0
+
         auth-service:
             registration-mode: $registration-mode
             private-key: $auth-private-key
@@ -122,7 +131,7 @@ components_manager:
             path: /ready
             method: GET
             task_processor: main-task-processor
-            probe-query: "SELECT id FROM `auth_users` LIMIT 1; SELECT family_id FROM `auth_refresh_sessions` LIMIT 1; SELECT event_id FROM `auth_outbox` LIMIT 1"
+            probe-query: "SELECT id FROM `auth_users` LIMIT 1; SELECT family_id FROM `auth_refresh_sessions` LIMIT 1; SELECT event_id FROM `auth_outbox` LIMIT 1; SELECT id FROM `workspaces` LIMIT 1; SELECT user_id FROM `workspace_members` LIMIT 1"
 
         handler-ping:
             path: /ping

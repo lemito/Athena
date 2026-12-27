@@ -5,9 +5,9 @@
 #include <userver/components/component_list.hpp>
 #include <userver/components/container.hpp>
 #include <userver/components/fs_cache.hpp>
-#include <userver/server/handlers/http_handler_static.hpp>
 #include <userver/components/minimal_server_component_list.hpp>
 #include <userver/congestion_control/component.hpp>
+#include <userver/server/handlers/http_handler_static.hpp>
 #include <userver/server/handlers/ping.hpp>
 #include <userver/server/handlers/tests_control.hpp>
 #include <userver/testsuite/testsuite_support.hpp>
@@ -25,23 +25,26 @@
 
 #include <userver/chaotic/openapi/server/dependencies.hpp>
 
-#include <gateway_components.hpp>
+#include <agenthub_proxy.hpp>
 #include <auth_checker.hpp>
 #include <auth_proxy.hpp>
+#include <gateway_components.hpp>
 #include <notes_proxy.hpp>
 #include <readiness.hpp>
 
-
 int main(int argc, char* argv[]) {
-  userver::server::handlers::auth::RegisterAuthCheckerFactory<gateway::JwtCheckerFactory>();
+  userver::server::handlers::auth::RegisterAuthCheckerFactory<
+      gateway::JwtCheckerFactory>();
   auto component_list =
       userver::components::MinimalServerComponentList()
           .Append<userver::server::handlers::Ping>()
           .Append<gateway::Readiness>()
           .Append<gateway::AuthProxy>()
           .Append<userver::components::FsCache>("web-files")
-          .Append<userver::server::handlers::HttpHandlerStatic>("handler-web-index")
-          .Append<userver::server::handlers::HttpHandlerStatic>("handler-web-assets")
+          .Append<userver::server::handlers::HttpHandlerStatic>(
+              "handler-web-index")
+          .Append<userver::server::handlers::HttpHandlerStatic>(
+              "handler-web-assets")
           .Append<userver::components::TestsuiteSupport>()
           .AppendComponentList(userver::clients::http::ComponentList())
           .Append<userver::clients::dns::Component>()
@@ -58,9 +61,18 @@ int main(int argc, char* argv[]) {
               userver::chaotic::openapi::server::dependencies::Factories>>()
           .AppendComponentList(::handlers::gateway::ChaoticHandlersList());
 
-  for (const auto* name : {"handler-notes-get", "handler-notes-post", "handler-notes-id-get",
-       "handler-notes-id-patch", "handler-notes-id-delete", "handler-notes-search-post"})
+  for (const auto* name :
+       {"handler-notes-get", "handler-notes-post", "handler-notes-id-get",
+        "handler-notes-id-patch", "handler-notes-id-delete",
+        "handler-notes-search-post"}) {
     component_list.Append<gateway::NotesProxy>(name);
+  }
+
+  for (const auto* name :
+       {"handler-agenthub-devices", "handler-agenthub-device",
+        "handler-agenthub-sessions", "handler-agenthub-events"}) {
+    component_list.Append<gateway::AgentHubProxy>(name);
+  }
 
   return userver::utils::DaemonMain(argc, argv, component_list);
 }

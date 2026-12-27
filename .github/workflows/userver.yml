@@ -38,6 +38,21 @@ jobs:
           docker run --detach --name athena-test-ydb --hostname localhost \
             --memory=1536m --memory-swap=1536m --cpus=2 \
             --publish 127.0.0.1:2136:2136 --env GRPC_PORT=2136 "$image"
+      - name: Install integration contract validator
+        run: |
+          test_python=cmake-build-release/venv-userver-default-clickhouse-kafka-ydb/bin/python3
+          "$test_python" -m ensurepip
+          "$test_python" -m pip install -r tests/integration/requirements.txt
+      - name: Test AgentHub through ingress with database recovery
+        env:
+          YDB_ENDPOINT: localhost:2136
+          YDB_DATABASE: local
+          ATHENA_AGENTHUB_E2E: '1'
+          ATHENA_AGENTHUB_TEST_ENVOY: '1'
+          ATHENA_AGENTHUB_TEST_CONTAINER: athena-test-ydb
+        run: |
+          cmake-build-release/venv-userver-default-clickhouse-kafka-ydb/bin/python3 \
+            -m pytest -q tests/integration/test_agenthub_flow.py
       - name: Test
         env:
           YDB_ENDPOINT: localhost:2136
@@ -100,7 +115,7 @@ jobs:
             -k 'analytics_report_deduplicates or click_pipeline_recovery'
       - name: Remove test backends
         if: always()
-        run: docker rm --force --volumes athena-test-ydb athena-dev-test-clickhouse athena-dev-test-kafka || true
+        run: docker rm --force --volumes athena-agenthub-test-envoy athena-test-ydb athena-dev-test-clickhouse athena-dev-test-kafka || true
 
       - name: Start isolated notes backend
         env:
@@ -110,7 +125,7 @@ jobs:
           image=$(/usr/bin/python3 -c 'import yaml; print(yaml.safe_load(open("compose.yaml"))["services"]["ytsaurus"]["image"])')
           mkdir -p "$RUNNER_TEMP/athena-yt"
           docker run --detach --name athena-dev-test-ytsaurus \
-            --memory=640m --memory-swap=640m --cpus=1 --pids-limit=512 \
+            --memory=896m --memory-swap=896m --cpus=1 --pids-limit=512 \
             --publish 127.0.0.1:18000:80 \
             --volume "$RUNNER_TEMP/athena-yt:/var/lib/yt" \
             --volume "$PWD/deploy/ytsaurus:/app:ro" \

@@ -81,7 +81,7 @@ def _ydb_wait_ready(_ydb_client, ydb_service_settings):
 
 @pytest.fixture(scope='session')
 def _ydb_prepare(_ydb_wait_ready, _ydb_client, _ydb_state):
-    tables = ['auth_outbox', 'auth_refresh_sessions', 'auth_users', 'auth_invites']
+    tables = ['workspace_members', 'workspaces', 'auth_outbox', 'auth_refresh_sessions', 'auth_users', 'auth_invites']
     for table in tables:
         ydb_client_helper.drop_table(_ydb_client, table)
 

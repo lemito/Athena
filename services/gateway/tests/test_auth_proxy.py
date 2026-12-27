@@ -387,3 +387,24 @@ vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
     result = subprocess.run([node, '-e', script, str(Path(__file__).parents[1] / 'web/links.js')],
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stderr
+
+
+async def test_personal_workspace_proxy(service_client, mockserver):
+    @mockserver.handler('/auth-service/auth/workspace')
+    def workspace(request):
+        assert request.method == 'GET'
+        assert request.headers['Authorization'] == 'Bearer workspace-token'
+        assert 'x-user-id' not in request.headers
+        return mockserver.make_response(json={
+            'id': 'personal-owner', 'owner_id': 'owner',
+            'kind': 'personal', 'role': 'Owner',
+        })
+
+    response = await service_client.get('/auth/workspace', headers={
+        'Authorization': 'Bearer workspace-token', 'x-user-id': 'someone-else',
+    })
+    assert response.status == 200
+    assert response.json()['owner_id'] == 'owner'
+    assert response.headers['Cache-Control'] == 'no-store'
+    response = await service_client.post('/auth/workspace', json={})
+    assert response.status == 405

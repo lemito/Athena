@@ -23,3 +23,6 @@ web-dir#env: ATHENA_WEB_DIR
 web-dir#fallback: services/gateway/web
 
 bookkeeper-url: http://localhost:8092
+
+agenthub-url#env: AGENTHUB_URL
+agenthub-url#fallback: http://localhost:8093

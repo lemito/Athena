@@ -91,3 +91,8 @@ add_subdirectory(services/link_short)
 add_subdirectory(services/auth)
 
 add_subdirectory(services/bookkeeper)
+
+option(ATHENA_BUILD_AGENTHUB "Build the optional AgentHub service" ON)
+if(ATHENA_BUILD_AGENTHUB)
+    add_subdirectory(services/agenthub)
+endif()

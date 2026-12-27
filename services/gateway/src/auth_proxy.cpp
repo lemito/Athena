@@ -72,7 +72,7 @@ std::string AuthProxy::HandleRequestThrow(
   }
   const bool write = operation == "register" || operation == "login" ||
                      operation == "refresh" || operation == "logout";
-  if (!write && operation != "me") {
+  if (!write && operation != "me" && operation != "workspace") {
     response.SetStatus(http::StatusCode::kNotFound);
     return {};
   }

@@ -1,0 +1,116 @@
+components_manager:
+  task_processors:
+    main-task-processor:
+      worker_threads: 2
+    fs-task-processor:
+      worker_threads: 1
+  default_task_processor: main-task-processor
+  components:
+    server:
+      listener:
+        port: $server-port
+        task_processor: main-task-processor
+    logging:
+      fs-task-processor: fs-task-processor
+      loggers:
+        default:
+          file_path: '@stderr'
+          format: json
+          level: $logger-level
+          overflow_behavior: discard
+    dynamic-config:
+      defaults:
+        HTTP_CLIENT_CONNECTION_POOL_SIZE: 32
+    http-client: {}
+    http-client-core:
+      load-enabled: true
+      fs-task-processor: fs-task-processor
+    dns-client:
+      fs-task-processor: fs-task-processor
+    handler-ping:
+      path: /ping
+      method: GET
+      task_processor: main-task-processor
+    default-secdist-provider:
+      config: secure_data.json
+      missing-ok: true
+      environment-secrets-key: SECDIST_CONFIG
+    secdist: {}
+    ydb:
+      operation-settings:
+        client-timeout: 1500ms
+        retries: 3
+      databases:
+        sampledb:
+          max_pool_size: 5
+          min_pool_size: 1
+          endpoint: $ydb-endpoint
+          database: $ydb-database
+    agenthub:
+      public-key: $auth-public-key
+      issuer: $auth-issuer
+      audience: $auth-audience
+      auth-url: $auth-url
+    handler-readiness:
+      path: /ready
+      method: GET
+      task_processor: main-task-processor
+      probe-query: SELECT id FROM `agenthub_devices` LIMIT 1; SELECT id FROM `agenthub_sessions`
+        LIMIT 1; SELECT sequence FROM `agenthub_events` LIMIT 1; SELECT event_id FROM
+        `agenthub_event_ids` LIMIT 1
+    handler-agenthub-devices-get:
+      path: /api/v1/devices
+      method: GET
+      task_processor: main-task-processor
+      request_body_size_log_limit: 0
+      response_data_size_log_limit: 0
+      request_headers_size_log_limit: 0
+      max_request_size: 40000
+    handler-agenthub-devices-post:
+      path: /api/v1/devices
+      method: POST
+      task_processor: main-task-processor
+      request_body_size_log_limit: 0
+      response_data_size_log_limit: 0
+      request_headers_size_log_limit: 0
+      max_request_size: 40000
+    handler-agenthub-device-delete:
+      path: /api/v1/devices/{device}
+      method: DELETE
+      task_processor: main-task-processor
+      request_body_size_log_limit: 0
+      response_data_size_log_limit: 0
+      request_headers_size_log_limit: 0
+      max_request_size: 40000
+    handler-agenthub-sessions-get:
+      path: /api/v1/sessions
+      method: GET
+      task_processor: main-task-processor
+      request_body_size_log_limit: 0
+      response_data_size_log_limit: 0
+      request_headers_size_log_limit: 0
+      max_request_size: 40000
+    handler-agenthub-sessions-post:
+      path: /api/v1/sessions
+      method: POST
+      task_processor: main-task-processor
+      request_body_size_log_limit: 0
+      response_data_size_log_limit: 0
+      request_headers_size_log_limit: 0
+      max_request_size: 40000
+    handler-agenthub-events-get:
+      path: /api/v1/sessions/{session}/events
+      method: GET
+      task_processor: main-task-processor
+      request_body_size_log_limit: 0
+      response_data_size_log_limit: 0
+      request_headers_size_log_limit: 0
+      max_request_size: 40000
+    handler-agenthub-events-post:
+      path: /api/v1/sessions/{session}/events
+      method: POST
+      task_processor: main-task-processor
+      request_body_size_log_limit: 0
+      response_data_size_log_limit: 0
+      request_headers_size_log_limit: 0
+      max_request_size: 40000

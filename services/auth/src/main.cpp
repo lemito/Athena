@@ -16,6 +16,7 @@
 #include <handlers/auth/chaotic_handlers_list.hpp>
 
 #include "auth_service_component.hpp"
+#include "workspace.hpp"
 
 #include <library/cpp/events/outbox.hpp>
 #include <library/cpp/ydb_readiness.hpp>
@@ -36,6 +37,7 @@ int main(int argc, char* argv[]) {
           .Append<userver::kafka::ProducerComponent>()
           .Append<athena::events::Outbox>()
           .Append<auth_service::AuthServiceComponent>()
+          .Append<auth_service::WorkspaceHandler>()
           .Append<userver::components::Container<
               userver::chaotic::openapi::server::dependencies::Factories>>()
           .AppendComponentList(handlers::auth::ChaoticHandlersList());
