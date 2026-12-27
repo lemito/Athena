@@ -5,3 +5,9 @@ compile_commands.json
 CMakeFiles
 
 third_party/
+
+**/__pycache__/
+# Local HTTPS credentials
+deploy/https/*.pem
+deploy/https/*.key
+deploy/https/*.crt

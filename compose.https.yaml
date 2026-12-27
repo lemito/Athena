@@ -1,0 +1,26 @@
+services:
+  gateway:
+    environment:
+      ATHENA_PUBLIC_ORIGIN: https://${ATHENA_PUBLIC_HOST:-localhost}
+      ATHENA_REGISTRATION_MODE: ${ATHENA_REGISTRATION_MODE:-invite}
+
+  link_short:
+    environment:
+      ATHENA_PUBLIC_URL: https://${ATHENA_PUBLIC_HOST:-localhost}
+
+  envoy:
+    ports: !reset []
+
+  https:
+    image: caddy:2.9.1-alpine
+    ports:
+      - "443:443"
+    environment:
+      ATHENA_PUBLIC_HOST: ${ATHENA_PUBLIC_HOST:-localhost}
+    volumes:
+      - ./deploy/https/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${ATHENA_TLS_CERT:-./deploy/https/cert.pem}:/run/secrets/tls.crt:ro
+      - ${ATHENA_TLS_KEY:-./deploy/https/key.pem}:/run/secrets/tls.key:ro
+    depends_on: [envoy]
+    networks: [ingress]
+    restart: unless-stopped

@@ -1,0 +1,13 @@
+{
+    auto_https disable_redirects
+}
+
+https://{$ATHENA_PUBLIC_HOST} {
+    tls /run/secrets/tls.crt /run/secrets/tls.key
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+    }
+    reverse_proxy envoy:10000
+}
