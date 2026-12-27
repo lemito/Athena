@@ -62,11 +62,9 @@ components_manager:
             request_headers_size_log_limit: 0
             max_request_size: 16384
 
-        handler-personal-workspace:
+        handler-get-personal-workspace:
             request_body_size_log_limit: 0
             max_request_size: 16384
-            path: /auth/workspace
-            method: GET
             task_processor: main-task-processor
             request_headers_size_log_limit: 0
             response_data_size_log_limit: 0

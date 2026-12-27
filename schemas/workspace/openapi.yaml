@@ -1,15 +1,16 @@
 openapi: 3.0.3
 info:
   title: Athena Personal Workspace API
-  version: '0.1.0'
+  version: 0.1.0
 paths:
   /auth/workspace:
     get:
       operationId: getPersonalWorkspace
       summary: Get or provision the authenticated account's personal workspace
-      description: Checks current ownership and active membership in a serializable transaction.
+      description: Checks current ownership and active membership in a serializable
+        transaction.
       security:
-        - bearerAuth: []
+      - bearerAuth: []
       responses:
         '200':
           description: Personal workspace
@@ -18,7 +19,11 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [id, owner_id, kind, role]
+                required:
+                - id
+                - owner_id
+                - kind
+                - role
                 properties:
                   id:
                     type: string
@@ -26,19 +31,44 @@ paths:
                     type: string
                   kind:
                     type: string
-                    enum: [personal]
+                    enum:
+                    - personal
                   role:
                     type: string
-                    enum: [Owner]
+                    enum:
+                    - Owner
+          headers: &id001
+            Cache-Control:
+              schema:
+                type: string
+              description: Prevent private data from being cached
         '401':
           description: Missing or invalid bearer token
+          headers: *id001
+          content: &id002
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceError'
         '403':
           description: Account missing, ownership mismatch or membership revoked
+          headers: *id001
+          content: *id002
         '503':
           description: Workspace storage unavailable
+          headers: *id001
+          content: *id002
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+  schemas:
+    WorkspaceError:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      properties:
+        code:
+          type: string

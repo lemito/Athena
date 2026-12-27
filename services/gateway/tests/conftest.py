@@ -27,6 +27,7 @@ def userver_config_gateway_client(mockserver_info):
         config_vars['web-dir'] = str(Path(__file__).resolve().parents[1] / 'web')
         config_vars['auth-url'] = mockserver_info.url('auth-service')
         config_vars['agenthub-url'] = mockserver_info.url('agenthub-service')
+        config_vars['bookkeeper-url'] = mockserver_info.url('bookkeeper-service')
         config_vars['link-short-url'] = mockserver_info.url('link-short')
         global _PRIVATE_KEY
         private_key = subprocess.run(

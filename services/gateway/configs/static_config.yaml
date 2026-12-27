@@ -111,10 +111,7 @@ components_manager:
             task_processor: main-task-processor  # Run it on CPU bound task processor
 
         handler-notes-get:
-            path: /notes
-            method: GET
             task_processor: main-task-processor
-            bookkeeper-url: $bookkeeper-url
             auth:
                 types: [jwt]
             request_body_size_log_limit: 0
@@ -123,10 +120,7 @@ components_manager:
             max_request_size: 400000
 
         handler-notes-post:
-            path: /notes
-            method: POST
             task_processor: main-task-processor
-            bookkeeper-url: $bookkeeper-url
             auth:
                 types: [jwt]
             request_body_size_log_limit: 0
@@ -135,10 +129,7 @@ components_manager:
             max_request_size: 400000
 
         handler-notes-id-get:
-            path: /notes/{id}
-            method: GET
             task_processor: main-task-processor
-            bookkeeper-url: $bookkeeper-url
             auth:
                 types: [jwt]
             request_body_size_log_limit: 0
@@ -147,10 +138,7 @@ components_manager:
             max_request_size: 400000
 
         handler-notes-id-patch:
-            path: /notes/{id}
-            method: PATCH
             task_processor: main-task-processor
-            bookkeeper-url: $bookkeeper-url
             auth:
                 types: [jwt]
             request_body_size_log_limit: 0
@@ -159,10 +147,7 @@ components_manager:
             max_request_size: 400000
 
         handler-notes-id-delete:
-            path: /notes/{id}
-            method: DELETE
             task_processor: main-task-processor
-            bookkeeper-url: $bookkeeper-url
             auth:
                 types: [jwt]
             request_body_size_log_limit: 0
@@ -171,10 +156,7 @@ components_manager:
             max_request_size: 400000
 
         handler-notes-search-post:
-            path: /notes/search
-            method: POST
             task_processor: main-task-processor
-            bookkeeper-url: $bookkeeper-url
             auth:
                 types: [jwt]
             request_body_size_log_limit: 0
@@ -223,11 +205,8 @@ components_manager:
             issuer: $auth-issuer
             audience: $auth-audience
 
-        handler-agenthub-devices:
-            path: /api/v1/devices
-            method: GET,POST
+        handler-list-devices:
             task_processor: main-task-processor
-            agenthub-url: $agenthub-url
             auth:
                 types: [jwt]
             request_body_size_log_limit: 0
@@ -235,11 +214,8 @@ components_manager:
             request_headers_size_log_limit: 0
             max_request_size: 40000
 
-        handler-agenthub-device:
-            path: /api/v1/devices/{device}
-            method: DELETE
+        handler-revoke-device:
             task_processor: main-task-processor
-            agenthub-url: $agenthub-url
             auth:
                 types: [jwt]
             request_body_size_log_limit: 0
@@ -247,11 +223,8 @@ components_manager:
             request_headers_size_log_limit: 0
             max_request_size: 40000
 
-        handler-agenthub-sessions:
-            path: /api/v1/sessions
-            method: GET,POST
+        handler-list-sessions:
             task_processor: main-task-processor
-            agenthub-url: $agenthub-url
             auth:
                 types: [jwt]
             request_body_size_log_limit: 0
@@ -259,14 +232,44 @@ components_manager:
             request_headers_size_log_limit: 0
             max_request_size: 40000
 
-        handler-agenthub-events:
-            path: /api/v1/sessions/{session}/events
-            method: GET,POST
+        handler-list-events:
             task_processor: main-task-processor
-            agenthub-url: $agenthub-url
             auth:
                 types: [jwt]
             request_body_size_log_limit: 0
             response_data_size_log_limit: 0
             request_headers_size_log_limit: 0
             max_request_size: 40000
+
+        handler-register-device:
+            task_processor: main-task-processor
+            auth:
+                types: [jwt]
+            request_body_size_log_limit: 0
+            response_data_size_log_limit: 0
+            request_headers_size_log_limit: 0
+            max_request_size: 32768
+
+        handler-create-session:
+            task_processor: main-task-processor
+            auth:
+                types: [jwt]
+            request_body_size_log_limit: 0
+            response_data_size_log_limit: 0
+            request_headers_size_log_limit: 0
+            max_request_size: 32768
+
+        handler-append-event:
+            task_processor: main-task-processor
+            auth:
+                types: [jwt]
+            request_body_size_log_limit: 0
+            response_data_size_log_limit: 0
+            request_headers_size_log_limit: 0
+            max_request_size: 32768
+
+        notes-proxy:
+            bookkeeper-url: $bookkeeper-url
+
+        agenthub-proxy:
+            agenthub-url: $agenthub-url

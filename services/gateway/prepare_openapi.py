@@ -1,6 +1,7 @@
 """Keep bearer auth in the public spec and delegate it to userver auth middleware."""
 
 from pathlib import Path
+import re
 import sys
 
 import yaml
@@ -14,10 +15,11 @@ def prepare(schema, components, *, merged=False):
 
     for path, operations in schema['paths'].items():
         for method, operation in operations.items():
-            if 'operationId' in operation:
-                raise ValueError('Check the generated handler name before adding operationId')
             slug = path.strip('/').replace('/', '-').replace('{', '').replace('}', '')
-            name = f'handler-{slug}-{method}'
+            if 'operationId' in operation:
+                name = 'handler-' + re.sub(r'([A-Z])', r'-\1', operation['operationId']).replace('_', '-').lower().lstrip('-')
+            else:
+                name = f'handler-{slug}-{method}'
             handler = components[name]
             if merged and (handler.get('path') != path or handler.get('method') != method.upper()):
                 raise ValueError(f'Incorrect generated route for {method} {path}')
@@ -25,12 +27,17 @@ def prepare(schema, components, *, merged=False):
             if (path, method) == ('/{short_code}', 'get'):
                 if security or 'auth' in handler:
                     raise ValueError('The redirect must remain public')
-            elif security != [{'bearerAuth': []}] or handler.get('auth') != {'types': ['jwt']}:
+            elif (security not in ([{'bearerAuth': []}], [{'bearerAuth': [], 'deviceToken': []}])
+                  or handler.get('auth') != {'types': ['jwt']}):
                 raise ValueError(f'Missing JWT protection for {method} {path}')
-    # Notes use one small forwarding handler with native auth middleware. Keep
-    # them in the public contract and validate their concrete routes above.
-    for path in ('/notes', '/notes/{id}', '/notes/search'):
-        schema['paths'].pop(path, None)
+            if security == [{'bearerAuth': [], 'deviceToken': []}]:
+                if schema['components']['securitySchemes']['deviceToken'] != {
+                        'type': 'apiKey', 'in': 'header', 'name': 'X-Device-Token'}:
+                    raise ValueError('Unexpected device token scheme')
+                operation.setdefault('parameters', []).append({
+                    'in': 'header', 'name': 'X-Device-Token', 'required': False,
+                    'schema': {'type': 'string'},
+                })
     return schema
 
 

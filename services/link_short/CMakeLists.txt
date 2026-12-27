@@ -42,7 +42,6 @@ target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_objs)
 userver_generate_config_yaml(
     ${PROJECT_NAME}
     BASE_CONFIGS
-        "${CMAKE_CURRENT_BINARY_DIR}/src/handlers/config.chaotic.yaml"
         "${CMAKE_CURRENT_SOURCE_DIR}/configs/static_config.yaml"
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/config.yaml"
 )

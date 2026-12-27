@@ -19,56 +19,62 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DevicePage'
-        '400': &id001
+          headers: &id001
+            Cache-Control:
+              schema:
+                type: string
+              description: Prevent private data from being cached
+        '400': &id003
           description: Invalid input
-          content:
+          content: &id002
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '401': &id002
+          headers: *id001
+        '401': &id004
           description: Missing or invalid bearer. Response body may be produced by
             ingress or gateway.. Response body may be produced by ingress or gateway..
             Response body may be produced by ingress or gateway.. Response body may
             be produced by ingress or gateway.. Response body may be produced by ingress
             or gateway.. Response body may be produced by ingress or gateway.. Response
             body may be produced by ingress or gateway.
-        '403': &id003
+          headers: *id001
+          content: *id002
+        '403': &id005
           description: Membership or device permission denied
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404': &id004
+          content: *id002
+          headers: *id001
+        '404': &id006
           description: Resource absent in this workspace
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '409': &id005
+          content: *id002
+          headers: *id001
+        '409': &id007
           description: ID conflict or sequence gap
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '413': &id006
+          content: *id002
+          headers: *id001
+        '413': &id008
           description: Event too large. Response body may be produced by ingress or
             gateway.. Response body may be produced by ingress or gateway.. Response
             body may be produced by ingress or gateway.. Response body may be produced
             by ingress or gateway.. Response body may be produced by ingress or gateway..
             Response body may be produced by ingress or gateway.. Response body may
             be produced by ingress or gateway.
-        '503': &id007
+          headers: *id001
+          content: *id002
+        '503': &id009
           description: Dependency unavailable. Response body may be produced by ingress
             or gateway.. Response body may be produced by ingress or gateway.. Response
             body may be produced by ingress or gateway.. Response body may be produced
             by ingress or gateway.. Response body may be produced by ingress or gateway..
             Response body may be produced by ingress or gateway.. Response body may
             be produced by ingress or gateway.
+          headers: *id001
+          content: *id002
       parameters:
       - in: query
         name: after
         required: false
-        schema: &id008
+        schema: &id010
           type: string
           pattern: ^[0-9a-f]{32}$
     post:
@@ -83,19 +89,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RegistrationResult'
-        '400': *id001
-        '401': *id002
-        '403': *id003
-        '404': *id004
-        '409': *id005
-        '413': *id006
-        '503': *id007
+          headers: *id001
+        '400': *id003
+        '401': *id004
+        '403': *id005
+        '404': *id006
+        '409': *id007
+        '413': *id008
+        '503': *id009
         '201':
           description: Created
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/DeviceCreated'
+          headers: *id001
       requestBody:
         required: true
         content:
@@ -114,18 +122,19 @@ paths:
       responses:
         '204':
           description: Revoked
-        '400': *id001
-        '401': *id002
-        '403': *id003
-        '404': *id004
-        '409': *id005
-        '413': *id006
-        '503': *id007
+          headers: *id001
+        '400': *id003
+        '401': *id004
+        '403': *id005
+        '404': *id006
+        '409': *id007
+        '413': *id008
+        '503': *id009
       parameters:
       - in: path
         name: device
         required: true
-        schema: *id008
+        schema: *id010
   /api/v1/sessions:
     get:
       operationId: listSessions
@@ -139,18 +148,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SessionPage'
-        '400': *id001
-        '401': *id002
-        '403': *id003
-        '404': *id004
-        '409': *id005
-        '413': *id006
-        '503': *id007
+          headers: *id001
+        '400': *id003
+        '401': *id004
+        '403': *id005
+        '404': *id006
+        '409': *id007
+        '413': *id008
+        '503': *id009
       parameters:
       - in: query
         name: after
         required: false
-        schema: *id008
+        schema: *id010
     post:
       operationId: createSession
       summary: Create a session with a client-generated ID
@@ -164,19 +174,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RegistrationResult'
-        '400': *id001
-        '401': *id002
-        '403': *id003
-        '404': *id004
-        '409': *id005
-        '413': *id006
-        '503': *id007
+          headers: *id001
+        '400': *id003
+        '401': *id004
+        '403': *id005
+        '404': *id006
+        '409': *id007
+        '413': *id008
+        '503': *id009
         '201':
           description: Created
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/RegistrationResult'
+          headers: *id001
       requestBody:
         required: true
         content:
@@ -196,18 +208,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EventPage'
-        '400': *id001
-        '401': *id002
-        '403': *id003
-        '404': *id004
-        '409': *id005
-        '413': *id006
-        '503': *id007
+          headers: *id001
+        '400': *id003
+        '401': *id004
+        '403': *id005
+        '404': *id006
+        '409': *id007
+        '413': *id008
+        '503': *id009
       parameters:
       - in: path
         name: session
         required: true
-        schema: *id008
+        schema: *id010
       - in: query
         name: after
         required: false
@@ -230,19 +243,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EventReceipt'
-        '400': *id001
-        '401': *id002
-        '403': *id003
-        '404': *id004
-        '409': *id005
-        '413': *id006
-        '503': *id007
+          headers: *id001
+        '400': *id003
+        '401': *id004
+        '403': *id005
+        '404': *id006
+        '409': *id007
+        '413': *id008
+        '503': *id009
         '201':
           description: Created
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/EventReceipt'
+          headers: *id001
       requestBody:
         required: true
         content:
@@ -253,7 +268,7 @@ paths:
       - in: path
         name: session
         required: true
-        schema: *id008
+        schema: *id010
       description: Sequences start at 1 and increase by one per session. Gaps, changed
         retries, and event ID reuse return 409. Identical retries return 200. Payload
         comparison uses the server JSON serialization. The device must be active and
@@ -278,7 +293,7 @@ components:
       - platform
       - agent_version
       properties:
-        id: *id008
+        id: *id010
         name:
           type: string
           minLength: 1
@@ -303,7 +318,7 @@ components:
       - revoked
       - created_at
       properties:
-        id: *id008
+        id: *id010
         workspace_id:
           type: string
           minLength: 1
@@ -333,7 +348,7 @@ components:
       - id
       - workspace_id
       properties:
-        id: *id008
+        id: *id010
         workspace_id:
           type: string
           minLength: 1
@@ -347,8 +362,8 @@ components:
       - title
       - provider
       properties:
-        id: *id008
-        device_id: *id008
+        id: *id010
+        device_id: *id010
         title:
           type: string
           minLength: 1
@@ -370,12 +385,12 @@ components:
       - last_sequence
       - created_at
       properties:
-        id: *id008
+        id: *id010
         workspace_id:
           type: string
           minLength: 1
           maxLength: 100
-        device_id: *id008
+        device_id: *id010
         title:
           type: string
           minLength: 1
@@ -401,7 +416,7 @@ components:
       - kind
       - payload
       properties:
-        id: *id008
+        id: *id010
         sequence:
           type: integer
           format: int64
@@ -428,7 +443,7 @@ components:
       - id
       - sequence
       properties:
-        id: *id008
+        id: *id010
         sequence:
           type: integer
           format: int64
@@ -448,7 +463,7 @@ components:
       - workspace_id
       - device_token
       properties:
-        id: *id008
+        id: *id010
         workspace_id:
           type: string
           minLength: 1

@@ -46,6 +46,7 @@ components_manager:
           min_pool_size: 1
           endpoint: $ydb-endpoint
           database: $ydb-database
+    chaotic-openapi-factories: {}
     agenthub:
       public-key: $auth-public-key
       issuer: $auth-issuer
@@ -58,59 +59,45 @@ components_manager:
       probe-query: SELECT id FROM `agenthub_devices` LIMIT 1; SELECT id FROM `agenthub_sessions`
         LIMIT 1; SELECT sequence FROM `agenthub_events` LIMIT 1; SELECT event_id FROM
         `agenthub_event_ids` LIMIT 1
-    handler-agenthub-devices-get:
-      path: /api/v1/devices
-      method: GET
+    handler-list-devices:
       task_processor: main-task-processor
       request_body_size_log_limit: 0
       response_data_size_log_limit: 0
       request_headers_size_log_limit: 0
       max_request_size: 40000
-    handler-agenthub-devices-post:
-      path: /api/v1/devices
-      method: POST
+    handler-register-device:
+      task_processor: main-task-processor
+      request_body_size_log_limit: 0
+      response_data_size_log_limit: 0
+      request_headers_size_log_limit: 0
+      max_request_size: 32768
+    handler-revoke-device:
       task_processor: main-task-processor
       request_body_size_log_limit: 0
       response_data_size_log_limit: 0
       request_headers_size_log_limit: 0
       max_request_size: 40000
-    handler-agenthub-device-delete:
-      path: /api/v1/devices/{device}
-      method: DELETE
+    handler-list-sessions:
       task_processor: main-task-processor
       request_body_size_log_limit: 0
       response_data_size_log_limit: 0
       request_headers_size_log_limit: 0
       max_request_size: 40000
-    handler-agenthub-sessions-get:
-      path: /api/v1/sessions
-      method: GET
+    handler-create-session:
+      task_processor: main-task-processor
+      request_body_size_log_limit: 0
+      response_data_size_log_limit: 0
+      request_headers_size_log_limit: 0
+      max_request_size: 32768
+    handler-list-events:
       task_processor: main-task-processor
       request_body_size_log_limit: 0
       response_data_size_log_limit: 0
       request_headers_size_log_limit: 0
       max_request_size: 40000
-    handler-agenthub-sessions-post:
-      path: /api/v1/sessions
-      method: POST
+    handler-append-event:
       task_processor: main-task-processor
       request_body_size_log_limit: 0
       response_data_size_log_limit: 0
       request_headers_size_log_limit: 0
-      max_request_size: 40000
-    handler-agenthub-events-get:
-      path: /api/v1/sessions/{session}/events
-      method: GET
-      task_processor: main-task-processor
-      request_body_size_log_limit: 0
-      response_data_size_log_limit: 0
-      request_headers_size_log_limit: 0
-      max_request_size: 40000
-    handler-agenthub-events-post:
-      path: /api/v1/sessions/{session}/events
-      method: POST
-      task_processor: main-task-processor
-      request_body_size_log_limit: 0
-      response_data_size_log_limit: 0
-      request_headers_size_log_limit: 0
-      max_request_size: 40000
+      max_request_size: 32768

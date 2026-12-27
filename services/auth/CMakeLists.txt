@@ -13,7 +13,10 @@ target_link_libraries(${PROJECT_NAME}_objs PUBLIC userver::core userver::ydb ath
 
 set(SCHEMAS
     "${CMAKE_SOURCE_DIR}/schemas/auth/openapi.yaml"
+    "${CMAKE_CURRENT_BINARY_DIR}/workspace.yaml"
 )
+athena_prepare_openapi("${CMAKE_CURRENT_BINARY_DIR}/workspace.yaml"
+    "${CMAKE_SOURCE_DIR}/schemas/workspace/openapi.yaml")
 
 userver_target_generate_openapi_handlers(
     ${PROJECT_NAME}-chgen-handlers
@@ -23,6 +26,7 @@ userver_target_generate_openapi_handlers(
     SCHEMAS ${SCHEMAS}
 )
 target_link_libraries(${PROJECT_NAME}-chgen-handlers athena_auth userver::ydb)
+target_include_directories(${PROJECT_NAME}-chgen-handlers PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(${PROJECT_NAME}_objs PUBLIC ${PROJECT_NAME}-chgen-handlers)
 
 add_executable(${PROJECT_NAME} src/main.cpp)
@@ -31,7 +35,6 @@ target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_objs)
 userver_generate_config_yaml(
     ${PROJECT_NAME}
     BASE_CONFIGS
-        "${CMAKE_CURRENT_BINARY_DIR}/src/handlers/config.chaotic.yaml"
         "${CMAKE_CURRENT_SOURCE_DIR}/configs/static_config.yaml"
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/config.yaml"
 )

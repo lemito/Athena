@@ -1,44 +1,41 @@
 openapi: 3.0.3
-
 info:
   title: Athena Gateway API
-  version: "0.0.1"
+  version: 0.0.1
   description: Public gateway API for authenticated link operations.
-
 servers:
-  - url: /
-
+- url: /
 paths:
   /links:
     get:
       summary: List the current user's links
       security:
-        - bearerAuth: []
+      - bearerAuth: []
       parameters:
-        - in: query
-          name: after
-          schema:
-            type: string
-        - in: query
-          name: limit
-          schema:
-            type: integer
-            format: int32
+      - in: query
+        name: after
+        schema:
+          type: string
+      - in: query
+        name: limit
+        schema:
+          type: integer
+          format: int32
       responses:
-        "200":
+        '200':
           description: A page of links
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/LinkPage'
-        "400":
+        '400':
           description: Invalid pagination parameters
-        "401":
+        '401':
           description: Unauthorized
     post:
       summary: Create short link
       security:
-        - bearerAuth: []
+      - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -46,99 +43,95 @@ paths:
             schema:
               $ref: '#/components/schemas/CreateLinkRequest'
       responses:
-        "201":
+        '201':
           description: Link created
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/CreateLinkResponse'
-        "400":
+        '400':
           description: Invalid request
-        "401":
+        '401':
           description: Unauthorized
-        "429":
+        '429':
           description: The owner has reached the link quota
-
   /links/{short_code}:
     delete:
       summary: Delete short link
       security:
-        - bearerAuth: []
+      - bearerAuth: []
       parameters:
-        - in: path
-          name: short_code
-          required: true
-          schema:
-            type: string
+      - in: path
+        name: short_code
+        required: true
+        schema:
+          type: string
       responses:
-        "204":
+        '204':
           description: Link deleted
-        "401":
+        '401':
           description: Unauthorized
-        "404":
+        '404':
           description: Link not found
-
   /links/{short_code}/analytics:
     get:
       summary: Daily distinct click events in a bounded UTC period
       security:
-        - bearerAuth: []
+      - bearerAuth: []
       parameters:
-        - in: path
-          name: short_code
-          required: true
-          schema:
-            type: string
-        - in: query
-          name: from
-          required: true
-          description: Inclusive UTC date, YYYY-MM-DD.
-          schema:
-            type: string
-        - in: query
-          name: to
-          required: true
-          description: Exclusive UTC date, at most 90 days after from.
-          schema:
-            type: string
+      - in: path
+        name: short_code
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: from
+        required: true
+        description: Inclusive UTC date, YYYY-MM-DD.
+        schema:
+          type: string
+      - in: query
+        name: to
+        required: true
+        description: Exclusive UTC date, at most 90 days after from.
+        schema:
+          type: string
       responses:
-        "200":
+        '200':
           description: Counts by event date; repeated delivery does not increase counts
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/LinkAnalytics'
-        "400":
+        '400':
           description: Invalid UTC period
-        "401":
+        '401':
           description: Unauthorized
-        "404":
+        '404':
           description: Link not found for this owner
-        "503":
+        '503':
           description: Analytics temporarily unavailable
-
   /{short_code}:
     get:
       summary: Redirect to original URL
       parameters:
-        - in: path
-          name: short_code
-          required: true
-          schema:
-            type: string
+      - in: path
+        name: short_code
+        required: true
+        schema:
+          type: string
       responses:
-        "302":
+        '302':
           description: Redirect
           headers:
             Location:
               required: true
               schema:
                 type: string
-        "404":
+        '404':
           description: Link not found
-        "503":
+        '503':
           description: Redirect temporarily unavailable
-
   /notes:
     get:
       security:
@@ -150,16 +143,34 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NotesPage'
+          headers: &id001
+            Cache-Control:
+              schema:
+                type: string
+              description: Prevent private data from being cached
         '400':
           description: Invalid input
+          headers: *id001
+          content: &id002
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotesError'
         '401':
           description: Invalid bearer
+          headers: *id001
+          content: *id002
         '404':
           description: Note not found
+          headers: *id001
+          content: *id002
         '409':
           description: Version conflict; preserve local draft
+          headers: *id001
+          content: *id002
         '503':
           description: Storage unavailable; preserve local draft
+          headers: *id001
+          content: *id002
       parameters:
       - in: query
         name: tag
@@ -188,16 +199,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Note'
+          headers: *id001
         '400':
           description: Invalid input
+          headers: *id001
+          content: *id002
         '401':
           description: Invalid bearer
+          headers: *id001
+          content: *id002
         '404':
           description: Note not found
+          headers: *id001
+          content: *id002
         '409':
           description: Version conflict; preserve local draft
+          headers: *id001
+          content: *id002
         '503':
           description: Storage unavailable; preserve local draft
+          headers: *id001
+          content: *id002
       requestBody:
         required: true
         content:
@@ -215,16 +237,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Note'
+          headers: *id001
         '400':
           description: Invalid input
+          headers: *id001
+          content: *id002
         '401':
           description: Invalid bearer
+          headers: *id001
+          content: *id002
         '404':
           description: Note not found
+          headers: *id001
+          content: *id002
         '409':
           description: Version conflict; preserve local draft
+          headers: *id001
+          content: *id002
         '503':
           description: Storage unavailable; preserve local draft
+          headers: *id001
+          content: *id002
       parameters:
       - in: path
         name: id
@@ -241,16 +274,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Note'
+          headers: *id001
         '400':
           description: Invalid input
+          headers: *id001
+          content: *id002
         '401':
           description: Invalid bearer
+          headers: *id001
+          content: *id002
         '404':
           description: Note not found
+          headers: *id001
+          content: *id002
         '409':
           description: Version conflict; preserve local draft
+          headers: *id001
+          content: *id002
         '503':
           description: Storage unavailable; preserve local draft
+          headers: *id001
+          content: *id002
       requestBody:
         required: true
         content:
@@ -269,16 +313,27 @@ paths:
       responses:
         '204':
           description: Success
+          headers: *id001
         '400':
           description: Invalid input
+          headers: *id001
+          content: *id002
         '401':
           description: Invalid bearer
+          headers: *id001
+          content: *id002
         '404':
           description: Note not found
+          headers: *id001
+          content: *id002
         '409':
           description: Version conflict; preserve local draft
+          headers: *id001
+          content: *id002
         '503':
           description: Storage unavailable; preserve local draft
+          headers: *id001
+          content: *id002
       parameters:
       - in: path
         name: id
@@ -303,16 +358,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NotesPage'
+          headers: *id001
         '400':
           description: Invalid input
+          headers: *id001
+          content: *id002
         '401':
           description: Invalid bearer
+          headers: *id001
+          content: *id002
         '404':
           description: Note not found
+          headers: *id001
+          content: *id002
         '409':
           description: Version conflict; preserve local draft
+          headers: *id001
+          content: *id002
         '503':
           description: Storage unavailable; preserve local draft
+          headers: *id001
+          content: *id002
       requestBody:
         required: true
         content:
@@ -344,7 +410,6 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-
   schemas:
     Note:
       type: object
@@ -447,18 +512,17 @@ components:
     CreateLinkRequest:
       type: object
       required:
-        - original_link
+      - original_link
       properties:
         original_link:
           type: string
           format: uri
           example: https://example.com/very/long/url
-
     CreateLinkResponse:
       type: object
       required:
-        - short_code
-        - short_link
+      - short_code
+      - short_link
       properties:
         short_code:
           type: string
@@ -467,10 +531,10 @@ components:
           type: string
           format: uri
           example: https://short.ly/aBc123
-
     LinkPage:
       type: object
-      required: [links]
+      required:
+      - links
       properties:
         links:
           type: array
@@ -478,10 +542,13 @@ components:
             $ref: '#/components/schemas/Link'
         next_cursor:
           type: string
-
     Link:
       type: object
-      required: [short_code, short_link, original_link, clicks]
+      required:
+      - short_code
+      - short_link
+      - original_link
+      - clicks
       properties:
         short_code:
           type: string
@@ -493,11 +560,13 @@ components:
           type: integer
           format: int64
           minimum: 0
-
     LinkAnalytics:
       type: object
       additionalProperties: false
-      required: [total, days, coverage_start]
+      required:
+      - total
+      - days
+      - coverage_start
       properties:
         total:
           type: integer
@@ -510,11 +579,12 @@ components:
         coverage_start:
           type: string
           description: Earliest UTC timestamp covered by retained history.
-
     AnalyticsDay:
       type: object
       additionalProperties: false
-      required: [date, clicks]
+      required:
+      - date
+      - clicks
       properties:
         date:
           type: string
@@ -522,3 +592,11 @@ components:
           type: integer
           format: int64
           minimum: 0
+    NotesError:
+      type: object
+      additionalProperties: false
+      required:
+      - error
+      properties:
+        error:
+          type: string

@@ -27,6 +27,7 @@ components_manager:
       fs-task-processor: fs-task-processor
     dns-client:
       fs-task-processor: fs-task-processor
+    chaotic-openapi-factories: {}
     notes:
       proxy: $yt-proxy
       token: $yt-token
@@ -39,56 +40,42 @@ components_manager:
       method: GET
       task_processor: main-task-processor
     handler-notes-get:
-      path: /notes
-      method: GET
       task_processor: main-task-processor
       request_body_size_log_limit: 0
       response_data_size_log_limit: 0
       request_headers_size_log_limit: 0
       max_request_size: 400000
     handler-notes-post:
-      path: /notes
-      method: POST
       task_processor: main-task-processor
       request_body_size_log_limit: 0
       response_data_size_log_limit: 0
       request_headers_size_log_limit: 0
       max_request_size: 400000
     handler-notes-id-get:
-      path: /notes/{id}
-      method: GET
       task_processor: main-task-processor
       request_body_size_log_limit: 0
       response_data_size_log_limit: 0
       request_headers_size_log_limit: 0
       max_request_size: 400000
     handler-notes-id-patch:
-      path: /notes/{id}
-      method: PATCH
       task_processor: main-task-processor
       request_body_size_log_limit: 0
       response_data_size_log_limit: 0
       request_headers_size_log_limit: 0
       max_request_size: 400000
     handler-notes-id-delete:
-      path: /notes/{id}
-      method: DELETE
       task_processor: main-task-processor
       request_body_size_log_limit: 0
       response_data_size_log_limit: 0
       request_headers_size_log_limit: 0
       max_request_size: 400000
     handler-notes-search-post:
-      path: /notes/search
-      method: POST
       task_processor: main-task-processor
       request_body_size_log_limit: 0
       response_data_size_log_limit: 0
       request_headers_size_log_limit: 0
       max_request_size: 400000
-    handler-notes-ready:
-      path: /ready
-      method: GET
+    handler-bookkeeper-ready:
       task_processor: main-task-processor
       request_body_size_log_limit: 0
       response_data_size_log_limit: 0

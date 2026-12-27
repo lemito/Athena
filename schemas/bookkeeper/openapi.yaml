@@ -14,16 +14,34 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NotesPage'
+          headers: &id001
+            Cache-Control:
+              schema:
+                type: string
+              description: Prevent private data from being cached
         '400':
           description: Invalid input
+          headers: *id001
+          content: &id002
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotesError'
         '401':
           description: Invalid bearer
+          headers: *id001
+          content: *id002
         '404':
           description: Note not found
+          headers: *id001
+          content: *id002
         '409':
           description: Version conflict; preserve local draft
+          headers: *id001
+          content: *id002
         '503':
           description: Storage unavailable; preserve local draft
+          headers: *id001
+          content: *id002
       parameters:
       - in: query
         name: tag
@@ -52,16 +70,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Note'
+          headers: *id001
         '400':
           description: Invalid input
+          headers: *id001
+          content: *id002
         '401':
           description: Invalid bearer
+          headers: *id001
+          content: *id002
         '404':
           description: Note not found
+          headers: *id001
+          content: *id002
         '409':
           description: Version conflict; preserve local draft
+          headers: *id001
+          content: *id002
         '503':
           description: Storage unavailable; preserve local draft
+          headers: *id001
+          content: *id002
       requestBody:
         required: true
         content:
@@ -79,16 +108,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Note'
+          headers: *id001
         '400':
           description: Invalid input
+          headers: *id001
+          content: *id002
         '401':
           description: Invalid bearer
+          headers: *id001
+          content: *id002
         '404':
           description: Note not found
+          headers: *id001
+          content: *id002
         '409':
           description: Version conflict; preserve local draft
+          headers: *id001
+          content: *id002
         '503':
           description: Storage unavailable; preserve local draft
+          headers: *id001
+          content: *id002
       parameters:
       - in: path
         name: id
@@ -105,16 +145,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Note'
+          headers: *id001
         '400':
           description: Invalid input
+          headers: *id001
+          content: *id002
         '401':
           description: Invalid bearer
+          headers: *id001
+          content: *id002
         '404':
           description: Note not found
+          headers: *id001
+          content: *id002
         '409':
           description: Version conflict; preserve local draft
+          headers: *id001
+          content: *id002
         '503':
           description: Storage unavailable; preserve local draft
+          headers: *id001
+          content: *id002
       requestBody:
         required: true
         content:
@@ -133,16 +184,27 @@ paths:
       responses:
         '204':
           description: Success
+          headers: *id001
         '400':
           description: Invalid input
+          headers: *id001
+          content: *id002
         '401':
           description: Invalid bearer
+          headers: *id001
+          content: *id002
         '404':
           description: Note not found
+          headers: *id001
+          content: *id002
         '409':
           description: Version conflict; preserve local draft
+          headers: *id001
+          content: *id002
         '503':
           description: Storage unavailable; preserve local draft
+          headers: *id001
+          content: *id002
       parameters:
       - in: path
         name: id
@@ -167,16 +229,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NotesPage'
+          headers: *id001
         '400':
           description: Invalid input
+          headers: *id001
+          content: *id002
         '401':
           description: Invalid bearer
+          headers: *id001
+          content: *id002
         '404':
           description: Note not found
+          headers: *id001
+          content: *id002
         '409':
           description: Version conflict; preserve local draft
+          headers: *id001
+          content: *id002
         '503':
           description: Storage unavailable; preserve local draft
+          headers: *id001
+          content: *id002
       requestBody:
         required: true
         content:
@@ -202,6 +275,17 @@ paths:
                 cursor:
                   type: string
                   maxLength: 512
+  /ready:
+    get:
+      operationId: bookkeeperReady
+      responses:
+        '200':
+          description: Storage ready
+          headers: *id001
+        '503':
+          description: Storage unavailable
+          headers: *id001
+          content: *id002
 components:
   securitySchemes:
     bearerAuth:
@@ -306,3 +390,11 @@ components:
         cursor:
           type: string
           nullable: true
+    NotesError:
+      type: object
+      additionalProperties: false
+      required:
+      - error
+      properties:
+        error:
+          type: string

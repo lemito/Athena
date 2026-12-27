@@ -47,6 +47,29 @@ execute_process(
     COMMAND "${CHAOTIC_PYTHON}" ${GATEWAY_INPUTS} "${GATEWAY_SCHEMA}"
     COMMAND_ERROR_IS_FATAL ANY
 )
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/schemas/agenthub/openapi.yaml")
+execute_process(
+    COMMAND "${CHAOTIC_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/prepare_openapi.py"
+        "${CMAKE_SOURCE_DIR}/schemas/agenthub/openapi.yaml"
+        "${CMAKE_CURRENT_SOURCE_DIR}/configs/static_config.yaml"
+        "${CMAKE_CURRENT_BINARY_DIR}/agenthub-server.yaml"
+    COMMAND_ERROR_IS_FATAL ANY
+)
+athena_prepare_openapi("${CMAKE_CURRENT_BINARY_DIR}/agenthub.yaml"
+    "${CMAKE_SOURCE_DIR}/schemas/agenthub/openapi.yaml")
+athena_prepare_openapi("${CMAKE_CURRENT_BINARY_DIR}/bookkeeper.yaml"
+    "${CMAKE_SOURCE_DIR}/schemas/bookkeeper/openapi.yaml")
+
+foreach(API IN ITEMS bookkeeper agenthub)
+    userver_target_generate_openapi_client(
+        ${PROJECT_NAME}-${API}-client
+        NAME ${API}
+        OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/src/${API}-client"
+        SCHEMAS "${CMAKE_CURRENT_BINARY_DIR}/${API}.yaml"
+    )
+    target_link_libraries(${PROJECT_NAME}_objs PUBLIC ${PROJECT_NAME}-${API}-client)
+endforeach()
 
 userver_target_generate_openapi_client(
     ${PROJECT_NAME}-chgen-client
@@ -63,24 +86,26 @@ userver_target_generate_openapi_handlers(
     OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/src/handlers"
     SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src"
     SCHEMAS ${GATEWAY_SCHEMA}
+        "${CMAKE_CURRENT_BINARY_DIR}/agenthub-server.yaml"
 )
 target_link_libraries(${PROJECT_NAME}-chgen-handlers ${PROJECT_NAME}-chgen-client)
+target_link_libraries(${PROJECT_NAME}-chgen-handlers
+    ${PROJECT_NAME}-bookkeeper-client ${PROJECT_NAME}-agenthub-client)
 target_include_directories(${PROJECT_NAME}-chgen-handlers PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(${PROJECT_NAME}_objs PUBLIC ${PROJECT_NAME}-chgen-handlers)
 
 # The Service
 add_executable(${PROJECT_NAME} src/main.cpp)
+target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_objs)
 
 # /// [generate-config]
 userver_generate_config_yaml(
     ${PROJECT_NAME}
     BASE_CONFIGS
-        "${CMAKE_CURRENT_BINARY_DIR}/src/handlers/config.chaotic.yaml"
         "${CMAKE_CURRENT_SOURCE_DIR}/configs/static_config.yaml"
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/config.yaml"
 )
 # /// [generate-config]
-target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_objs)
 
 # Unit Tests
 add_executable(${PROJECT_NAME}_unittest src/greeting_test.cpp)

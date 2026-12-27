@@ -7,11 +7,12 @@
 #include <userver/clients/http/component.hpp>
 #include <userver/components/component_config.hpp>
 #include <userver/components/component_context.hpp>
+#include <userver/components/container.hpp>
 #include <userver/crypto/base64.hpp>
 #include <userver/formats/json.hpp>
 #include <userver/formats/parse/common_containers.hpp>
+#include <userver/formats/serialize/common_containers.hpp>
 #include <userver/http/common_headers.hpp>
-#include <userver/server/http/http_response.hpp>
 #include <userver/utils/async.hpp>
 #include <userver/utils/text.hpp>
 #include <userver/utils/uuid4.hpp>
@@ -21,7 +22,6 @@ namespace bookkeeper {
 namespace {
 using Builder = userver::formats::json::ValueBuilder;
 using Type = userver::formats::json::Type;
-using Method = userver::server::http::HttpMethod;
 struct RequestError : std::exception {
   explicit RequestError(int code) : code(code) {}
   int code;
@@ -37,26 +37,10 @@ void Text(std::string_view value, std::size_t chars, std::size_t bytes) {
               value.begin(), value.end(),
               [](unsigned char c) { return (c & 0xc0) != 0x80; })) <= chars);
 }
-void Fields(const Json& value,
-            std::initializer_list<std::string_view> allowed) {
-  Require(value.IsObject());
-  for (auto item = value.begin(); item != value.end(); ++item) {
-    Require(std::find(allowed.begin(), allowed.end(), item.GetName()) !=
-            allowed.end());
-  }
-}
 bool Id(std::string_view id) {
   return id.size() == 32 && std::all_of(id.begin(), id.end(), [](char c) {
            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
          });
-}
-int64_t Number(std::string_view value) {
-  int64_t number = 0;
-  auto [end, error] =
-      std::from_chars(value.data(), value.data() + value.size(), number);
-  Require(error == std::errc{} && end == value.data() + value.size() &&
-          number > 0);
-  return number;
 }
 int64_t Now() {
   return std::chrono::duration_cast<std::chrono::microseconds>(
@@ -72,10 +56,8 @@ Json Public(const Json& row) {
       userver::formats::json::FromString(row["tags"].As<std::string>());
   return note.ExtractValue();
 }
-Json Content(const Json& body) {
-  auto title = body["title"].As<std::string>();
-  auto text = body["body"].As<std::string>();
-  auto tags = body["tags"].As<std::vector<std::string>>();
+Json Content(const std::string& title, const std::string& text,
+             const std::vector<std::string>& tags) {
   Text(title, 200, 800);
   Text(text, 65536, 65536);
   Require(!std::all_of(title.begin(), title.end(),
@@ -91,7 +73,8 @@ Json Content(const Json& body) {
   Builder result(Type::kObject);
   result["title"] = title;
   result["body"] = text;
-  result["tags"] = userver::formats::json::ToString(body["tags"]);
+  result["tags"] =
+      userver::formats::json::ToString(Builder(tags).ExtractValue());
   return result.ExtractValue();
 }
 std::string Cursor(std::string_view owner, std::string_view last) {
@@ -136,6 +119,12 @@ Notes::Notes(const userver::components::ComponentConfig& config,
                         "notes-locale",
                         [] { userver::utils::text::ToLower("АБВ"); })
       .Get();
+  auto& factories =
+      context
+          .FindComponent<userver::components::Container<
+              userver::chaotic::openapi::server::dependencies::Factories>>()
+          .Get();
+  factories.Register([this]() -> const Notes& { return *this; });
 }
 userver::yaml_config::Schema Notes::GetStaticConfigSchema() {
   return userver::yaml_config::MergeSchemas<userver::components::ComponentBase>(
@@ -164,138 +153,115 @@ properties:
         description: RS256 verification PEM
 )");
 }
-Json Notes::Handle(const userver::server::http::HttpRequest& request,
-                   int& status) const {
-  const auto token = auth::ParseBearerToken(
-      request.GetHeader(userver::http::headers::kAuthorization));
+std::string Notes::Owner(std::string_view authorization) const {
+  const auto token = auth::ParseBearerToken(authorization);
   Require(token.ok(), 401);
   const auto verified = verifier_.Verify(token.token());
   Require(verified.ok(), 401);
   const auto& owner = verified.context().user_id;
   Require(!owner.empty(), 401);
-  const auto method = request.GetMethod();
-  const auto id = request.GetPathArg("id");
-  if (!id.empty()) {
-    Require(Id(id), 404);
+  return owner;
+}
+
+athena::openapi::Result Notes::List(std::string_view authorization,
+                                    std::string tag, int64_t limit,
+                                    std::string cursor,
+                                    std::string query) const {
+  const auto owner = Owner(authorization);
+  if (!query.empty()) {
+    Text(query, 256, 1024);
+    query = userver::utils::text::ToLower(query);
   }
-  const bool search = request.GetRequestPath() == "/notes/search";
-  Json body;
-  if (method == Method::kPost || method == Method::kPatch) {
-    body = userver::formats::json::FromString(request.RequestBody());
-  }
-  if ((method == Method::kGet && id.empty()) || search) {
-    std::string tag, cursor, query;
-    int64_t limit = 20;
-    if (search) {
-      Fields(body, {"query", "tag", "cursor", "limit"});
-      query = body["query"].As<std::string>();
-      Text(query, 256, 1024);
-      Require(!query.empty());
-      query = userver::utils::text::ToLower(query);
-      tag = body["tag"].As<std::string>("");
-      cursor = body["cursor"].As<std::string>("");
-      limit = body["limit"].As<int64_t>(20);
-    } else {
-      tag = request.GetArg("tag");
-      cursor = request.GetArg("cursor");
-      if (request.HasArg("limit")) {
-        limit = Number(request.GetArg("limit"));
+  Text(tag, 64, 256);
+  Require(limit >= 1 && limit <= 50);
+  std::string after = After(cursor, owner);
+  Builder notes(Type::kArray);
+  std::string last;
+  std::size_t consumed = 0;
+  bool more = false;
+  while (consumed < 100 && notes.GetSize() < static_cast<std::size_t>(limit)) {
+    const int batch = std::min(16, 100 - static_cast<int>(consumed));
+    const auto rows = storage_.Page(owner, after, batch);
+    more = rows.GetSize() == static_cast<std::size_t>(batch);
+    std::size_t in_batch = 0;
+    for (const auto& row : rows) {
+      ++in_batch;
+      last = row["note_id"].As<std::string>();
+      ++consumed;
+      const auto tags =
+          userver::formats::json::FromString(row["tags"].As<std::string>())
+              .As<std::vector<std::string>>();
+      if (!tag.empty() &&
+          std::find(tags.begin(), tags.end(), tag) == tags.end()) {
+        continue;
       }
-    }
-    Text(tag, 64, 256);
-    Require(limit >= 1 && limit <= 50);
-    std::string after = After(cursor, owner);
-    Builder notes(Type::kArray);
-    std::string last;
-    std::size_t consumed = 0;
-    bool more = false;
-    while (consumed < 100 &&
-           notes.GetSize() < static_cast<std::size_t>(limit)) {
-      const int batch = std::min(16, 100 - static_cast<int>(consumed));
-      const auto rows = storage_.Page(owner, after, batch);
-      more = rows.GetSize() == static_cast<std::size_t>(batch);
-      std::size_t in_batch = 0;
-      for (const auto& row : rows) {
-        ++in_batch;
-        last = row["note_id"].As<std::string>();
-        ++consumed;
-        const auto tags =
-            userver::formats::json::FromString(row["tags"].As<std::string>())
-                .As<std::vector<std::string>>();
-        if (!tag.empty() &&
-            std::find(tags.begin(), tags.end(), tag) == tags.end()) {
-          continue;
-        }
-        if (!query.empty() &&
-            userver::utils::text::ToLower(row["title"].As<std::string>())
-                    .find(query) == std::string::npos &&
-            userver::utils::text::ToLower(row["body"].As<std::string>())
-                    .find(query) == std::string::npos) {
-          continue;
-        }
-        notes.PushBack(Public(row));
-        if (notes.GetSize() == static_cast<std::size_t>(limit)) {
-          break;
-        }
+      if (!query.empty() &&
+          userver::utils::text::ToLower(row["title"].As<std::string>())
+                  .find(query) == std::string::npos &&
+          userver::utils::text::ToLower(row["body"].As<std::string>())
+                  .find(query) == std::string::npos) {
+        continue;
       }
-      more = more || in_batch < rows.GetSize();
-      after = last;
-      if (rows.GetSize() < static_cast<std::size_t>(batch)) {
+      notes.PushBack(Public(row));
+      if (notes.GetSize() == static_cast<std::size_t>(limit)) {
         break;
       }
     }
-    Builder page(Type::kObject);
-    page["notes"] = std::move(notes);
-    if (!last.empty() && more) {
-      page["cursor"] = Cursor(owner, last);
-    } else {
-      page["cursor"] = nullptr;
+    more = more || in_batch < rows.GetSize();
+    after = last;
+    if (rows.GetSize() < static_cast<std::size_t>(batch)) {
+      break;
     }
-    return page.ExtractValue();
   }
-  if (method == Method::kPost && id.empty()) {
-    Fields(body, {"title", "body", "tags"});
-    Builder row(Content(body));
-    row["owner_id"] = owner;
-    row["note_id"] = userver::utils::generators::GenerateUuid();
-    const auto now = Now();
-    row["created_at"] = now;
-    row["updated_at"] = now;
-    row["version"] = 1;
-    const auto result = row.ExtractValue();
-    Transaction tx(storage_);
-    storage_.Put(result, tx.Id());
-    tx.Commit();
-    status = 201;
-    return Public(result);
-  }
-  Require(!id.empty(), 404);
-  if (method == Method::kGet) {
-    const auto rows = storage_.Lookup(owner, id);
-    Require(rows.GetSize() == 1, 404);
-    return Public(rows[0]);
-  }
-  Require(method == Method::kPatch || method == Method::kDelete, 405);
-  int64_t expected;
-  Json content;
-  if (method == Method::kPatch) {
-    Fields(body, {"title", "body", "tags", "version"});
-    content = Content(body);
-    expected = body["version"].As<int64_t>();
-    Require(expected > 0);
+  Builder page(Type::kObject);
+  page["notes"] = std::move(notes);
+  if (!last.empty() && more) {
+    page["cursor"] = Cursor(owner, last);
   } else {
-    expected = Number(request.GetArg("version"));
+    page["cursor"] = nullptr;
   }
+  return {200, page.ExtractValue()};
+}
+
+athena::openapi::Result Notes::Create(
+    std::string_view authorization,
+    const handlers::bookkeeper::NoteContent& body) const {
+  const auto owner = Owner(authorization);
+  Builder row(Content(body.title, body.body, body.tags));
+  row["owner_id"] = owner;
+  row["note_id"] = userver::utils::generators::GenerateUuid();
+  const auto now = Now();
+  row["created_at"] = now;
+  row["updated_at"] = now;
+  row["version"] = 1;
+  const auto result = row.ExtractValue();
+  Transaction tx(storage_);
+  storage_.Put(result, tx.Id());
+  tx.Commit();
+  return {201, Public(result)};
+}
+
+athena::openapi::Result Notes::Get(std::string_view authorization,
+                                   const std::string& id) const {
+  const auto owner = Owner(authorization);
+  Require(Id(id), 404);
+  const auto rows = storage_.Lookup(owner, id);
+  Require(rows.GetSize() == 1, 404);
+  return {200, Public(rows[0])};
+}
+
+athena::openapi::Result Notes::Update(
+    std::string_view authorization, const std::string& id,
+    const handlers::bookkeeper::NoteUpdate& body) const {
+  const auto owner = Owner(authorization);
+  Require(Id(id), 404);
+  const auto expected = body.version;
+  Require(expected > 0);
+  const auto content = Content(body.title, body.body, body.tags);
   Transaction tx(storage_);
   const auto rows = storage_.Lookup(owner, id, tx.Id());
   Require(rows.GetSize() == 1, 404);
   Require(rows[0]["version"].As<int64_t>() == expected, 409);
-  if (method == Method::kDelete) {
-    storage_.Delete(owner, id, tx.Id());
-    tx.Commit();
-    status = 204;
-    return Builder(Type::kObject).ExtractValue();
-  }
   Require(expected < INT64_MAX);
   Builder row(content);
   row["owner_id"] = owner;
@@ -306,27 +272,29 @@ Json Notes::Handle(const userver::server::http::HttpRequest& request,
   const auto result = row.ExtractValue();
   storage_.Put(result, tx.Id());
   tx.Commit();
-  return Public(result);
+  return {200, Public(result)};
 }
-Handler::Handler(const userver::components::ComponentConfig& config,
-                 const userver::components::ComponentContext& context)
-    : HttpHandlerBase(config, context),
-      notes_(context.FindComponent<Notes>()) {}
-std::string Handler::HandleRequestThrow(
-    const userver::server::http::HttpRequest& request,
-    userver::server::request::RequestContext&) const {
-  auto& response = request.GetHttpResponse();
-  response.SetHeader(userver::http::headers::kCacheControl, "no-store");
-  response.SetHeader(userver::http::headers::kContentType, "application/json");
-  int status = 200;
-  std::string result;
+
+athena::openapi::Result Notes::Delete(std::string_view authorization,
+                                      const std::string& id,
+                                      int64_t expected) const {
+  const auto owner = Owner(authorization);
+  Require(Id(id), 404);
+  Require(expected > 0);
+  Transaction tx(storage_);
+  const auto rows = storage_.Lookup(owner, id, tx.Id());
+  Require(rows.GetSize() == 1, 404);
+  Require(rows[0]["version"].As<int64_t>() == expected, 409);
+  storage_.Delete(owner, id, tx.Id());
+  tx.Commit();
+  return {204, {}};
+}
+
+athena::openapi::Result TryNotes(
+    userver::utils::function_ref<athena::openapi::Result()> call) {
+  int status;
   try {
-    if (request.GetRequestPath() == "/ready") {
-      notes_.Ready();
-      result = "{}";
-    } else {
-      result = userver::formats::json::ToString(notes_.Handle(request, status));
-    }
+    return call();
   } catch (const RequestError& error) {
     status = error.code;
   } catch (const userver::formats::json::Exception&) {
@@ -336,10 +304,7 @@ std::string Handler::HandleRequestThrow(
   } catch (const std::exception&) {
     status = 503;
   }
-  response.SetStatus(static_cast<userver::http::StatusCode>(status));
-  if (status == 204) {
-    return {};
-  }
-  return status < 400 ? result : "{\"error\":\"notes request failed\"}";
+  return {status, userver::formats::json::FromString(
+                      R"({"error":"notes request failed"})")};
 }
 }  // namespace bookkeeper

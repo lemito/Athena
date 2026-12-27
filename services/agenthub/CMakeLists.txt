@@ -1,6 +1,15 @@
 userver_setup_environment()
+athena_prepare_openapi("${CMAKE_CURRENT_BINARY_DIR}/openapi.yaml"
+    "${CMAKE_SOURCE_DIR}/schemas/agenthub/openapi.yaml")
+userver_target_generate_openapi_handlers(agenthub-chgen-handlers
+    NAME agenthub
+    OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/src/handlers"
+    SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    SCHEMAS "${CMAKE_CURRENT_BINARY_DIR}/openapi.yaml")
+target_include_directories(agenthub-chgen-handlers PRIVATE src ${CMAKE_SOURCE_DIR})
+target_link_libraries(agenthub-chgen-handlers userver::ydb)
 add_executable(agenthub src/main.cpp src/hub.cpp)
-target_link_libraries(agenthub PRIVATE userver::core userver::ydb athena_auth)
+target_link_libraries(agenthub PRIVATE userver::core userver::ydb athena_auth agenthub-chgen-handlers)
 target_include_directories(agenthub PRIVATE ${CMAKE_SOURCE_DIR})
 userver_generate_config_yaml(agenthub
     BASE_CONFIGS "${CMAKE_CURRENT_SOURCE_DIR}/configs/static_config.yaml"
@@ -10,3 +19,5 @@ if(ATHENA_LOW_MEMORY_BUILD AND CMAKE_GENERATOR MATCHES "Ninja")
 endif()
 install(TARGETS agenthub RUNTIME DESTINATION bin COMPONENT agenthub)
 install(DIRECTORY configs/ DESTINATION etc/agenthub COMPONENT agenthub)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/config.yaml"
+    DESTINATION etc/agenthub COMPONENT agenthub)

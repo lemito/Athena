@@ -138,3 +138,58 @@ def test_rejects_unprotected_generated_management_route(merged_inputs):
     del components['handler-links-post']['auth']
     with pytest.raises(ValueError, match='Missing JWT protection'):
         prepare(schema, components, merged=True)
+
+
+@pytest.fixture
+def agenthub_inputs():
+    schema = yaml.safe_load((ROOT / 'schemas/agenthub/openapi.yaml').read_text())
+    config = yaml.safe_load((GATEWAY / 'configs/static_config.yaml').read_text())
+    return schema, config['components_manager']['components']
+
+
+def test_notes_routes_are_generated_from_public_contract(inputs):
+    schema, components = inputs
+    projected = prepare(schema, components)
+    assert {'/notes', '/notes/{id}', '/notes/search'} <= projected['paths'].keys()
+    for path in ('/notes', '/notes/{id}', '/notes/search'):
+        for operation in projected['paths'][path].values():
+            for response in operation['responses'].values():
+                assert 'Cache-Control' in response['headers']
+                assert 'Location' not in response['headers']
+    redirect = projected['paths']['/{short_code}']['get']['responses']['302']
+    assert 'Location' in redirect['headers']
+
+
+def test_agenthub_keeps_typed_device_token(agenthub_inputs):
+    schema, components = agenthub_inputs
+    projected = prepare(schema, components)
+    for path in ('/api/v1/sessions', '/api/v1/sessions/{session}/events'):
+        headers = [p['name'] for p in projected['paths'][path]['post']['parameters'] if p['in'] == 'header']
+        assert headers == ['X-Device-Token']
+
+
+@pytest.mark.parametrize('name', [
+    'handler-list-devices', 'handler-register-device', 'handler-revoke-device',
+    'handler-list-sessions', 'handler-create-session', 'handler-list-events', 'handler-append-event',
+])
+def test_agenthub_rejects_missing_gateway_checker(agenthub_inputs, name):
+    schema, components = agenthub_inputs
+    del components[name]['auth']
+    with pytest.raises(ValueError, match='Missing JWT protection'):
+        prepare(schema, components)
+
+
+def test_internal_codegen_preserves_public_security():
+    project = runpy.run_path(str(ROOT / 'cmake/prepare_openapi.py'))['prepare']
+    for name in ('bookkeeper', 'agenthub', 'workspace'):
+        public = yaml.safe_load((ROOT / f'schemas/{name}/openapi.yaml').read_text())
+        generated = project(public)
+        for path, operations in public['paths'].items():
+            for method, operation in operations.items():
+                if not operation.get('security'):
+                    continue
+                assert operation['security'][0]['bearerAuth'] == []
+                projected = generated['paths'][path][method]
+                assert 'security' not in projected
+                assert any(p.get('in') == 'header' and p['name'] == 'Authorization'
+                           for p in projected['parameters'])

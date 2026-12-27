@@ -40,6 +40,8 @@ int main(int argc, char* argv[]) {
           .Append<userver::server::handlers::Ping>()
           .Append<gateway::Readiness>()
           .Append<gateway::AuthProxy>()
+          .Append<gateway::NotesProxy>()
+          .Append<gateway::AgentHubProxy>()
           .Append<userver::components::FsCache>("web-files")
           .Append<userver::server::handlers::HttpHandlerStatic>(
               "handler-web-index")
@@ -60,19 +62,6 @@ int main(int argc, char* argv[]) {
           .Append<userver::components::Container<
               userver::chaotic::openapi::server::dependencies::Factories>>()
           .AppendComponentList(::handlers::gateway::ChaoticHandlersList());
-
-  for (const auto* name :
-       {"handler-notes-get", "handler-notes-post", "handler-notes-id-get",
-        "handler-notes-id-patch", "handler-notes-id-delete",
-        "handler-notes-search-post"}) {
-    component_list.Append<gateway::NotesProxy>(name);
-  }
-
-  for (const auto* name :
-       {"handler-agenthub-devices", "handler-agenthub-device",
-        "handler-agenthub-sessions", "handler-agenthub-events"}) {
-    component_list.Append<gateway::AgentHubProxy>(name);
-  }
 
   return userver::utils::DaemonMain(argc, argv, component_list);
 }

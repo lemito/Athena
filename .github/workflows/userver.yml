@@ -31,7 +31,9 @@ jobs:
       - name: Build and generate service configurations
         run: cmake --build --preset release -j 2
       - name: Check generated gateway routes and auth
-        run: /usr/bin/python3 services/gateway/prepare_openapi.py schemas/gateway/openapi.yaml cmake-build-release/services/gateway/config.yaml --check-merged
+        run: |
+          /usr/bin/python3 services/gateway/prepare_openapi.py schemas/gateway/openapi.yaml cmake-build-release/services/gateway/config.yaml --check-merged
+          /usr/bin/python3 services/gateway/prepare_openapi.py schemas/agenthub/openapi.yaml cmake-build-release/services/gateway/config.yaml --check-merged
       - name: Start pinned test YDB
         run: |
           image=$(/usr/bin/python3 -c 'import yaml; print(yaml.safe_load(open("compose.yaml"))["services"]["ydb"]["image"])')

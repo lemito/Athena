@@ -1,0 +1,3 @@
+#!/bin/sh
+export PYTHONPATH="@ATHENA_CHAOTIC_OPENAPI_SOURCE@:@ATHENA_CHAOTIC_SOURCE@"
+exec "${USERVER_PYTHON:-python3}" "@CMAKE_SOURCE_DIR@/cmake/chaotic_openapi_codegen.py" "$@"

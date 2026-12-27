@@ -1,12 +1,7 @@
 #include "workspace.hpp"
 
 #include <chrono>
-#include <library/cpp/auth/bearer_token.hpp>
 #include <optional>
-#include <userver/components/component_context.hpp>
-#include <userver/formats/json.hpp>
-#include <userver/http/common_headers.hpp>
-#include <userver/server/http/http_response.hpp>
 
 namespace auth_service {
 std::string EnsurePersonalWorkspace(userver::ydb::TxActor& tx,
@@ -60,44 +55,4 @@ std::string EnsurePersonalWorkspace(userver::ydb::TxActor& tx,
   return id;
 }
 
-WorkspaceHandler::WorkspaceHandler(
-    const userver::components::ComponentConfig& config,
-    const userver::components::ComponentContext& context)
-    : HttpHandlerBase(config, context),
-      service_(context.FindComponent<AuthServiceComponent>()) {}
-
-std::string WorkspaceHandler::HandleRequestThrow(
-    const userver::server::http::HttpRequest& request,
-    userver::server::request::RequestContext&) const {
-  auto& response = request.GetHttpResponse();
-  response.SetHeader(userver::http::headers::kCacheControl, "no-store");
-  response.SetContentType("application/json");
-  const auto token =
-      ::auth::ParseBearerToken(request.GetHeader("Authorization"));
-  UserRecord user;
-  try {
-    if (!token.ok()) {
-      throw AuthException(AuthError::kUnauthorized, "invalid authorization");
-    }
-    user = service_.GetUserFromAccessToken(token.token());
-  } catch (const std::exception&) {
-    response.SetStatus(userver::server::http::HttpStatus::kUnauthorized);
-    return R"({"code":"unauthorized"})";
-  }
-  try {
-    const auto id = service_.GetPersonalWorkspace(user.id);
-    userver::formats::json::ValueBuilder body;
-    body["id"] = id;
-    body["owner_id"] = user.id;
-    body["kind"] = "personal";
-    body["role"] = "Owner";
-    return userver::formats::json::ToString(body.ExtractValue());
-  } catch (const AuthException&) {
-    response.SetStatus(userver::server::http::HttpStatus::kForbidden);
-    return R"({"code":"forbidden"})";
-  } catch (const std::exception&) {
-    response.SetStatus(userver::server::http::HttpStatus::kServiceUnavailable);
-    return R"({"code":"unavailable"})";
-  }
-}
 }  // namespace auth_service

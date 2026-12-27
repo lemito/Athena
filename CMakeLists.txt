@@ -11,6 +11,7 @@ endif()
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/DownloadUserver.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/userver-pins.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/AthenaOpenapi.cmake)
 
 set(ATHENA_USERVER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/userver"
     CACHE PATH "Local userver sources (use the checkout as-is)")
@@ -40,6 +41,7 @@ download_userver(
     SOURCE_DIR "${ATHENA_USERVER_SOURCE_DIR}"
     GIT_TAG "${ATHENA_USERVER_PIN}"
 )
+athena_setup_openapi_codegen()
 
 option(ATHENA_LOW_MEMORY_BUILD "Reduce GCC memory use when building YDB topic clients" OFF)
 if(ATHENA_LOW_MEMORY_BUILD AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
