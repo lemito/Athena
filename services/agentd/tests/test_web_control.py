@@ -1,7 +1,9 @@
 """Local web API acceptance; the external agent process is a fixture."""
 import importlib.util
 import json
+import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -23,6 +25,10 @@ class WebControl(unittest.TestCase):
         self.state = self.root / 'state'
         self.project = self.root / 'project'
         self.project.mkdir()
+        self.home = self.root / 'home'
+        self.home.mkdir()
+        self.codex_home = self.home / '.codex'
+        self.codex_home.mkdir()
         self.binary = self.root / 'agentd-fixture'
         self.binary.write_text('#!' + sys.executable + '\n' + r'''
 import json, os, sqlite3, sys, time, uuid
@@ -45,7 +51,8 @@ if prompt == 'WAIT':
         self.open_server()
 
     def open_server(self):
-        self.server = web.ControlServer(self.state, self.binary, [self.project], port=0)
+        self.server = web.ControlServer(self.state, self.binary, [self.project], port=0,
+                                        environment=dict(os.environ, HOME=str(self.home), CODEX_HOME=str(self.codex_home)))
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.origin = self.server.origin
@@ -162,6 +169,77 @@ if prompt == 'WAIT':
     def test_unknown_task_and_invalid_cursor(self):
         self.assertEqual(self.request('/api/local/tasks/' + 'f' * 32 + '/events')[0], 404)
         self.assertEqual(self.request('/api/local/tasks/' + 'f' * 32 + '/events?after=-1')[0], 400)
+
+    def test_agent_profile_is_persisted_and_task_keeps_its_snapshot(self):
+        status, profile = self.request('/api/local/profiles', {'name': 'Reviewer', 'model': 'fixture-model', 'disabled_mcp': []})
+        self.assertEqual(status, 201, profile)
+        body = {'id': 'e' * 32, 'title': 'Review', 'project': str(self.project), 'prompt': 'Hello',
+                'profile_id': profile['id'], 'profile_version': profile['version']}
+        status, task = self.request('/api/local/tasks', body)
+        self.assertEqual(status, 201, task)
+        self.wait_task(task['id'], {'completed'})
+        self.assertEqual(task['run_profile']['model'], 'fixture-model')
+        status, updated = self.request('/api/local/profiles', {**profile, 'model': 'another-model'})
+        self.assertEqual(status, 200, updated)
+        self.assertEqual(self.request('/api/local/profiles', profile)[0], 409)
+        self.assertEqual(self.request('/api/local/tasks', body)[1]['run_profile']['model'], 'fixture-model')
+        self.close_server()
+        self.open_server()
+        profiles = self.request('/api/local/profiles')[1]['items']
+        self.assertEqual(next(row for row in profiles if row['id'] == profile['id'])['model'], 'another-model')
+        self.assertEqual(self.request('/api/local/tasks', {**body, 'id': 'f' * 32})[0], 409)
+        self.assertEqual(self.request('/api/local/profiles/' + profile['id'] + '/delete', {'version': 1})[0], 409)
+        self.assertEqual(self.request('/api/local/profiles/' + profile['id'] + '/delete', {'version': updated['version']})[0], 200)
+        self.assertFalse(any(row['id'] == profile['id'] for row in self.request('/api/local/profiles')[1]['items']))
+        self.assertEqual(self.request('/api/local/tasks', body)[1]['run_profile']['model'], 'fixture-model')
+        self.assertEqual(self.request('/api/local/profiles/' + '0' * 32 + '/delete', {'version': 1})[0], 400)
+
+    def test_catalog_exposes_metadata_without_mcp_credentials(self):
+        skill = self.project / '.agents/skills/review'
+        skill.mkdir(parents=True)
+        (skill / 'SKILL.md').write_text('---\nname: review\ndescription: >\n  Review changes safely.\n---\nPRIVATE_SKILL_BODY\n')
+        (self.project / 'AGENTS.md').write_text('PRIVATE_PROJECT_INSTRUCTIONS')
+        config = self.codex_home / 'config.toml'
+        original = '[mcp_servers.fixture]\ncommand="/private/command"\nargs=["PRIVATE_ARGUMENT"]\n[mcp_servers.fixture.env]\nTOKEN="PRIVATE_CREDENTIAL"\n[mcp_servers.http]\nurl="https://example.test?token=PRIVATE_URL_TOKEN"\n'
+        config.write_text(original)
+        status, catalog = self.request('/api/local/catalog?project=' + str(self.project))
+        self.assertEqual(status, 200, catalog)
+        record = next(row for row in catalog['skills'] if row['name'] == 'review')
+        self.assertEqual(record['description'], 'Review changes safely.')
+        self.assertTrue(record['invocable'])
+        self.assertEqual({row['name'] for row in catalog['mcp']}, {'fixture', 'http'})
+        for secret in ('PRIVATE_CREDENTIAL', 'PRIVATE_ARGUMENT', 'PRIVATE_URL_TOKEN', 'PRIVATE_SKILL_BODY', 'PRIVATE_PROJECT_INSTRUCTIONS', '/private/command'):
+            self.assertNotIn(secret, json.dumps(catalog))
+        status, profile = self.request('/api/local/profiles', {'name': 'No fixture MCP', 'model': '', 'disabled_mcp': ['fixture']})
+        self.assertEqual(status, 201)
+        body = {'prompt': 'Hello', 'project': str(self.project), 'profile_id': profile['id'], 'profile_version': profile['version']}
+        self.assertEqual(self.request('/api/local/tasks', body)[0], 201)
+        self.assertEqual(config.read_text(), original)
+        self.assertEqual(self.request('/api/local/catalog?project=' + str(self.root))[0], 400)
+
+    def test_profile_rejects_unsupported_permissions_and_missing_mcp(self):
+        self.assertEqual(self.request('/api/local/tasks', {'prompt': 'Hi', 'project': str(self.project), 'profile_version': 1})[0], 400)
+        for fields in ({'sandbox': 'danger-full-access'}, {'model': '--trust'}, {'disabled_mcp': ['quoted.server']}, {'subagents': True}):
+            self.assertEqual(self.request('/api/local/profiles', {'name': 'Bad', **fields})[0], 400)
+        _, profile = self.request('/api/local/profiles', {'name': 'Missing MCP', 'disabled_mcp': ['missing']})
+        self.assertEqual(self.request('/api/local/tasks', {'prompt': 'Hello', 'project': str(self.project), 'profile_id': profile['id'], 'profile_version': profile['version']})[0], 409)
+        self.assertEqual(self.request('/api/local/tasks')[1]['items'], [])
+
+    def test_upgrade_keeps_legacy_tasks_and_request_ids(self):
+        task = self.start()
+        self.wait_task(task['id'], {'completed'})
+        self.close_server()
+        with sqlite3.connect(self.state / 'web/tasks.sqlite3') as database:
+            database.execute('ALTER TABLE tasks DROP COLUMN run_profile')
+            database.execute('DROP TABLE profiles')
+        self.open_server()
+        legacy = self.request('/api/local/tasks')[1]['items'][0]
+        self.assertEqual(legacy['run_profile'], {})
+        self.assertEqual(legacy['id'], task['id'])
+        repeated = self.request('/api/local/tasks', {'id': task['id'], 'prompt': 'Hello', 'title': 'Test task', 'project': str(self.project)})
+        self.assertEqual(repeated[0], 201)
+        self.assertEqual(repeated[1]['run_profile'], {})
+        self.assertEqual(len(self.request('/api/local/tasks')[1]['items']), 1)
 
 
 if __name__ == '__main__':

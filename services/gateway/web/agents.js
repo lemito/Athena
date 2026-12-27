@@ -7,6 +7,10 @@ let tasks = [], selected = '', events = [], cursor = 0, connected = false;
 let requestPending = false, pendingSubmission = null, timer = null, refreshing = false;
 let listVersion = 0, selectionVersion = 0, retryDelay = 1000;
 let renderedList = '';
+let profiles = [], activeProfile = '', editingProfile = null, blockedMcp = new Set();
+let catalog = {skills: [], mcp: [], instructions: [], warnings: []}, settingsTab = 'agents', catalogVersion = 0;
+let profileOptionsKey = '', savingProfile = false;
+let catalogLoading = false, catalogProject = '';
 const fragments = new Map();
 
 function notice(message = '') { el('notice').textContent = message; el('notice').hidden = !message; }
@@ -31,7 +35,7 @@ async function api(path, body, token) {
       el('conversation').hidden = true; el('composer-area').hidden = true; el('running-bar').hidden = true;
       throw new Error('Откройте ссылку доступа из терминала, где запущена консоль.');
     }
-    const messages = {400: 'Проверьте каталог проекта, название и размер задания (до 64 КиБ).', 403: 'Доступ разрешён только из локальной консоли.', 409: 'Уже выполняется другая задача или запрос изменился. Обновите список.', 413: 'Задание слишком большое. Максимум — 64 КиБ текста.', 503: 'Локальная история временно недоступна. Повторите попытку.', 507: 'История заполнена (200 задач). Запустите консоль с другим каталогом состояния.'};
+    const messages = {400: path.startsWith('profiles') ? 'Проверьте название профиля и имя модели.' : 'Проверьте каталог проекта, название и размер задания (до 64 КиБ).', 403: 'Доступ разрешён только из локальной консоли.', 409: path.startsWith('profiles') ? 'Профиль изменился. Закройте и снова откройте настройки перед сохранением.' : 'Проверьте профиль, MCP и наличие другой задачи. Обновите список.', 413: 'Задание слишком большое. Максимум — 64 КиБ текста.', 503: 'Локальная история временно недоступна. Повторите попытку.', 507: path.startsWith('profiles') ? 'Достигнут лимит: 30 профилей.' : 'История заполнена (200 задач). Запустите консоль с другим каталогом состояния.'};
     throw new Error(messages[response.status] || `Ошибка запроса (${response.status}).`);
   }
   return response.json();
@@ -42,7 +46,7 @@ function formatTime(timestamp) {
 function controls() {
   const active = activeTask(), task = tasks.find(item => item.id === selected);
   const running = task && activeStates.has(task.state);
-  el('start-task').disabled = !connected || !!active || requestPending;
+  el('start-task').disabled = !connected || !!active || requestPending || !profiles.length;
   el('prompt').disabled = requestPending;
   el('task-title').disabled = requestPending;
   el('project').readOnly = !!selected || requestPending;
@@ -51,6 +55,7 @@ function controls() {
   el('stop-task').disabled = !running || task.state === 'stopping' || requestPending;
   el('running-label').textContent = task?.state === 'stopping' ? 'Останавливаем Codex…' : task?.state === 'starting' ? 'Запускаем Codex…' : 'Codex выполняет задачу';
   el('export-task').disabled = !task || !connected;
+  renderProfileSummary();
 }
 function renderTasks() {
   const query = el('task-search').value.trim().toLocaleLowerCase();
@@ -218,6 +223,7 @@ async function connect() {
     for (const path of config.project_roots) { const item = document.createElement('li'); item.textContent = path; el('project-roots').append(item); }
     el('project').dataset.default = config.project_roots[0];
     if (!selected) el('project').value = config.project_roots[0];
+    await loadProfiles();
     el('access-panel').hidden = true; connection(true); el('welcome').hidden = !!selected;
     await refresh(); notice(); schedule();
   } catch (error) { connection(false); el('access-panel').hidden = false; el('welcome').hidden = true; notice(error.message); }
@@ -225,9 +231,12 @@ async function connect() {
 el('task-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (!connected || requestPending || activeTask()) return;
-  const draft = {prompt: el('prompt').value, title: el('task-title').value.trim() || 'Задача Codex', project: el('project').value};
+  const profile = profiles.find(row => row.id === activeProfile);
+  if (!profile) return notice('Выберите профиль агента.');
+  const draft = {prompt: el('prompt').value, title: el('task-title').value.trim() || 'Задача Codex', project: el('project').value,
+    profile_id: profile.id, profile_version: profile.version};
   if (!draft.prompt.trim()) return el('prompt').focus();
-  if (!pendingSubmission || ['prompt', 'title', 'project'].some(key => pendingSubmission[key] !== draft[key])) pendingSubmission = {...draft, id: crypto.randomUUID().replaceAll('-', '')};
+  if (!pendingSubmission || ['prompt', 'title', 'project', 'profile_id', 'profile_version'].some(key => pendingSubmission[key] !== draft[key])) pendingSubmission = {...draft, id: crypto.randomUUID().replaceAll('-', '')};
   requestPending = true; controls(); notice();
   try {
     const task = await api('tasks', pendingSubmission); pendingSubmission = null;
@@ -262,9 +271,161 @@ el('retry-access').addEventListener('click', () => connect());
 el('more-events').addEventListener('click', () => loadEvents().catch(error => notice(error.message)));
 document.querySelectorAll('[data-prompt]').forEach(button => button.addEventListener('click', () => { el('prompt').value = button.dataset.prompt; el('prompt').focus(); }));
 document.addEventListener('keydown', event => {
+  if (el('agent-settings').open) return;
   if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !el('composer-area').hidden) { event.preventDefault(); el('task-form').requestSubmit(); }
   if (event.key.toLowerCase() === 'n' && !event.ctrlKey && !event.metaKey && !event.altKey && !['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) { event.preventDefault(); newTask(); }
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && connected) { refresh().catch(error => notice(error.message)); schedule(); } });
 window.addEventListener('pagehide', () => clearTimeout(timer));
+
+async function loadProfiles() {
+  profiles = (await api('profiles')).items;
+  if (!profiles.some(row => row.id === activeProfile)) activeProfile = profiles[0]?.id || '';
+  renderProfileSummary();
+}
+function renderProfileSummary() {
+  const task = tasks.find(row => row.id === selected);
+  const snapshot = task ? (task.run_profile && Object.keys(task.run_profile).length ? task.run_profile : {legacy: true, name: 'Codex · старый запуск'}) : null;
+  const profile = snapshot || profiles.find(row => row.id === activeProfile);
+  const key = JSON.stringify([profiles, snapshot]);
+  if (key !== profileOptionsKey) {
+    profileOptionsKey = key; el('agent-profile').replaceChildren();
+    for (const row of profiles) { const option = document.createElement('option'); option.value = row.id; option.textContent = row.name; el('agent-profile').append(option); }
+    if (snapshot) { const option = document.createElement('option'); option.value = 'history'; option.textContent = snapshot.legacy ? snapshot.name : `${snapshot.name} · v${snapshot.version}`; el('agent-profile').append(option); }
+  }
+  el('agent-profile').value = snapshot ? 'history' : activeProfile;
+  el('agent-profile').disabled = !!selected || requestPending || !connected;
+  el('configure-profile').disabled = !connected;
+  el('profile-summary-name').textContent = profile?.name || 'Codex CLI';
+  el('profile-model').textContent = snapshot?.legacy ? 'Не зафиксирована' : profile?.model || 'По настройкам Codex';
+  el('profile-mcp-count').textContent = snapshot?.legacy ? 'Не зафиксировано' : String(profile?.disabled_mcp?.length || 0);
+}
+function settingsNotice(message = '') { el('settings-notice').textContent = message; el('settings-notice').hidden = !message; }
+function settingsPanel(tab) {
+  settingsTab = tab;
+  for (const name of ['agents', 'skills', 'mcp']) el('settings-' + name).hidden = name !== tab;
+  document.querySelectorAll('[data-settings-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.settingsTab === tab)));
+  el('save-profile').hidden = tab === 'skills';
+}
+function editProfile(profile) {
+  editingProfile = profile || null;
+  blockedMcp = new Set(profile?.disabled_mcp || []);
+  el('profile-name').value = profile?.name || '';
+  el('profile-model-input').value = profile?.model || '';
+  el('profile-version').textContent = profile ? `Версия ${profile.version}` : 'Новый профиль';
+  el('settings-profile').value = profile?.id || 'new';
+  el('delete-profile').disabled = !profile || profile.id === '0'.repeat(32) || savingProfile;
+  settingsNotice(); renderCatalog();
+}
+function profileChoices() {
+  el('settings-profile').replaceChildren();
+  for (const profile of profiles) { const option = document.createElement('option'); option.value = profile.id; option.textContent = profile.name; el('settings-profile').append(option); }
+  const option = document.createElement('option'); option.value = 'new'; option.textContent = 'Новый профиль'; el('settings-profile').append(option);
+}
+async function refreshCatalog() {
+  const version = ++catalogVersion;
+  const project = el('project').value;
+  if (project !== catalogProject) catalog = {skills: [], mcp: [], instructions: [], warnings: []};
+  catalogLoading = true; renderCatalog();
+  el('refresh-catalog').disabled = true;
+  try {
+    const result = await api('catalog?project=' + encodeURIComponent(project));
+    if (version !== catalogVersion) return;
+    catalog = result; catalogProject = project; renderCatalog();
+    settingsNotice(result.warnings.length ? 'Часть конфигурации не удалось прочитать. Проверьте файлы настроек Codex.' : '');
+  } catch (error) { if (version === catalogVersion) settingsNotice(error.message); }
+  finally { if (version === catalogVersion) { catalogLoading = false; el('refresh-catalog').disabled = false; renderCatalog(); } }
+}
+async function openSettings(tab = 'agents') {
+  if (!connected) return notice('Сначала подключитесь к локальной консоли.');
+  try { await loadProfiles(); } catch (error) { return notice(error.message); }
+  profileChoices(); editProfile(profiles.find(row => row.id === activeProfile)); settingsPanel(tab);
+  if (!el('agent-settings').open) el('agent-settings').showModal();
+  await refreshCatalog();
+}
+function catalogRow(name, description, source) {
+  const row = document.createElement('article'); row.className = 'catalog-row';
+  const body = document.createElement('div'); body.className = 'catalog-body';
+  const title = document.createElement('h3'); title.textContent = name;
+  const detail = document.createElement('p'); detail.textContent = description;
+  const path = document.createElement('small'); path.textContent = source;
+  body.append(title, detail, path); row.append(body); return row;
+}
+function renderCatalog() {
+  el('skills-count').textContent = String(catalog.skills.length); el('mcp-count').textContent = String(catalog.mcp.length);
+  el('instruction-files').replaceChildren();
+  for (const instruction of catalog.instructions) { const item = document.createElement('li'); item.textContent = instruction.path; el('instruction-files').append(item); }
+  if (!catalog.instructions.length) { const item = document.createElement('li'); item.textContent = 'В разрешённых каталогах файлы инструкций не найдены.'; el('instruction-files').append(item); }
+  const query = el('skill-search').value.trim().toLocaleLowerCase();
+  el('skill-catalog').replaceChildren();
+  for (const skill of catalog.skills.filter(row => `${row.name} ${row.description}`.toLocaleLowerCase().includes(query))) {
+    const row = catalogRow(skill.name, skill.description, skill.path);
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'secondary';
+    button.textContent = skill.invocable ? `Вставить $${skill.name}` : 'Только просмотр'; button.disabled = !skill.invocable || requestPending || catalogLoading;
+    button.addEventListener('click', () => { newTask(); const mention = '$' + skill.name; if (!el('prompt').value.includes(mention)) el('prompt').value = mention + '\n\n' + el('prompt').value; el('agent-settings').close(); el('prompt').focus(); });
+    row.append(button); el('skill-catalog').append(row);
+  }
+  if (!el('skill-catalog').children.length) { const empty = document.createElement('p'); empty.className = 'settings-help'; empty.textContent = query ? 'Подходящих skills нет.' : 'Локальные skills не найдены.'; el('skill-catalog').append(empty); }
+  el('mcp-catalog').replaceChildren();
+  const known = new Set(catalog.mcp.map(row => row.name));
+  const entries = [...catalog.mcp, ...Array.from(blockedMcp).filter(name => !known.has(name)).map(name => ({name, controllable: true, source: 'Не найден в текущем проекте', transport: 'unknown', configured_enabled: false}))];
+  for (const server of entries) {
+    const row = catalogRow(server.name, `${server.transport} · ${server.configured_enabled ? 'Включён в конфигурации' : 'Отключён в конфигурации'} · соединение не проверялось`, server.source);
+    const label = document.createElement('label'); label.className = 'mcp-toggle';
+    const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = blockedMcp.has(server.name); checkbox.disabled = !server.controllable || savingProfile || catalogLoading;
+    checkbox.setAttribute('aria-label', `Блокировать MCP ${server.name}`);
+    checkbox.addEventListener('change', () => { if (checkbox.checked) blockedMcp.add(server.name); else blockedMcp.delete(server.name); });
+    label.append(checkbox, document.createTextNode(server.controllable ? 'Блокировать' : 'Только просмотр')); row.append(label); el('mcp-catalog').append(row);
+  }
+  if (!entries.length) { const empty = document.createElement('p'); empty.className = 'settings-help'; empty.textContent = 'MCP-серверы в локальной конфигурации не найдены.'; el('mcp-catalog').append(empty); }
+}
+el('agent-profile').addEventListener('change', () => { activeProfile = el('agent-profile').value; renderProfileSummary(); });
+el('configure-profile').addEventListener('click', () => openSettings());
+document.querySelectorAll('[data-settings]').forEach(button => button.addEventListener('click', () => openSettings(button.dataset.settings)));
+document.querySelectorAll('[data-settings-tab]').forEach(button => button.addEventListener('click', () => settingsPanel(button.dataset.settingsTab)));
+el('close-settings').addEventListener('click', () => el('agent-settings').close());
+el('settings-profile').addEventListener('change', () => editProfile(profiles.find(row => row.id === el('settings-profile').value)));
+el('new-profile').addEventListener('click', () => { editProfile(null); settingsPanel('agents'); el('profile-name').focus(); });
+el('skill-search').addEventListener('input', renderCatalog);
+el('refresh-catalog').addEventListener('click', refreshCatalog);
+el('profile-form').addEventListener('submit', async event => {
+  event.preventDefault(); if (savingProfile || settingsTab === 'skills') return;
+  const name = el('profile-name').value.trim();
+  if (!name) { settingsPanel('agents'); el('profile-name').focus(); return settingsNotice('Введите название профиля.'); }
+  const body = {name, model: el('profile-model-input').value.trim(), disabled_mcp: Array.from(blockedMcp)};
+  if (editingProfile) { body.id = editingProfile.id; body.version = editingProfile.version; }
+  savingProfile = true; el('save-profile').disabled = true;
+  el('delete-profile').disabled = true;
+  for (const id of ['profile-name', 'profile-model-input', 'settings-profile', 'new-profile']) el(id).disabled = true;
+  renderCatalog();
+  try {
+    const profile = await api('profiles', body); activeProfile = profile.id;
+    await loadProfiles(); profileChoices(); editProfile(profile); settingsNotice('Профиль сохранён. Настройки применятся к новым задачам.');
+  } catch (error) { settingsNotice(error.message + ' Изменения оставлены в форме.'); }
+  finally {
+    savingProfile = false; el('save-profile').disabled = false;
+    for (const id of ['profile-name', 'profile-model-input', 'settings-profile', 'new-profile']) el(id).disabled = false;
+    el('delete-profile').disabled = !editingProfile || editingProfile.id === '0'.repeat(32);
+    renderCatalog();
+  }
+});
+el('delete-profile').addEventListener('click', async () => {
+  if (!editingProfile || savingProfile || editingProfile.id === '0'.repeat(32)) return;
+  if (!window.confirm(`Удалить профиль «${editingProfile.name}»? История задач сохранится.`)) return;
+  const profile = editingProfile;
+  savingProfile = true; el('delete-profile').disabled = true; el('save-profile').disabled = true;
+  for (const id of ['profile-name', 'profile-model-input', 'settings-profile', 'new-profile']) el(id).disabled = true;
+  renderCatalog();
+  try {
+    await api(`profiles/${profile.id}/delete`, {version: profile.version});
+    await loadProfiles(); profileChoices(); editProfile(profiles.find(row => row.id === activeProfile));
+    settingsNotice('Профиль удалён. История задач сохранена.');
+  } catch (error) { settingsNotice(error.message); }
+  finally {
+    savingProfile = false; el('save-profile').disabled = false;
+    for (const id of ['profile-name', 'profile-model-input', 'settings-profile', 'new-profile']) el(id).disabled = false;
+    el('delete-profile').disabled = !editingProfile || editingProfile.id === '0'.repeat(32);
+    renderCatalog();
+  }
+});
 controls(); connect();

@@ -1,5 +1,6 @@
 """Real Chromium acceptance for the local console; no model is called."""
 import os
+import json
 from pathlib import Path
 import shutil
 import unittest
@@ -96,6 +97,76 @@ class BrowserUI(unittest.TestCase):
         expect(self.page.locator('#access-panel')).to_be_visible()
         expect(self.page.locator('#composer-area')).to_be_hidden()
         expect(self.page.locator('#connection-label')).to_have_text('Нет соединения')
+
+    def test_profiles_skills_and_mcp_controls(self):
+        skill = self.fixture.project / '.agents/skills/review'
+        skill.mkdir(parents=True)
+        (skill / 'SKILL.md').write_text('---\nname: review\ndescription: Review the project changes.\n---\nPrivate skill body\n')
+        original = '[mcp_servers.fixture]\ncommand="/nonexistent-fixture"\n[mcp_servers.fixture.env]\nTOKEN="PRIVATE_BROWSER_FIXTURE_TOKEN"\n'
+        config = self.fixture.codex_home / 'config.toml'
+        config.write_text(original)
+        self.page.locator('[data-settings="agents"]').click()
+        expect(self.page.locator('#agent-settings')).to_be_visible()
+        self.page.locator('#new-profile').click()
+        self.page.locator('#profile-name').fill('Ревью проекта')
+        self.page.locator('#profile-model-input').fill('fixture-model')
+        self.page.locator('#save-profile').click()
+        expect(self.page.locator('#settings-notice')).to_contain_text('Профиль сохранён')
+        self.screenshot('agenthub-profiles.png')
+        self.page.locator('[data-settings-tab="mcp"]').click()
+        checkbox = self.page.get_by_role('checkbox', name='Блокировать MCP fixture')
+        expect(checkbox).to_be_enabled()
+        checkbox.check()
+        self.page.locator('#save-profile').click()
+        expect(self.page.locator('#profile-version')).to_have_text('Версия 2')
+        expect(checkbox).to_be_enabled()
+        self.screenshot('agenthub-mcp.png')
+        self.assertNotIn('PRIVATE_BROWSER_FIXTURE_TOKEN', self.page.content())
+        self.page.locator('#close-settings').click()
+        expect(self.page.locator('#profile-model')).to_have_text('fixture-model')
+
+        expect(self.page.locator('#profile-mcp-count')).to_have_text('1')
+        self.page.locator('#prompt').fill('Review this fixture')
+        self.page.locator('#start-task').click()
+        expect(self.page.locator('#task-state')).to_have_text('Завершена')
+        self.page.locator('[data-settings="agents"]').click()
+        self.page.locator('#profile-model-input').fill('changed-model')
+        self.page.locator('#save-profile').click()
+        expect(self.page.locator('#settings-notice')).to_contain_text('Профиль сохранён')
+        self.page.locator('#close-settings').click()
+        expect(self.page.locator('#profile-model')).to_have_text('fixture-model')
+        self.page.locator('[data-settings="skills"]').click()
+        expect(self.page.locator('#skill-catalog')).to_contain_text('review')
+        self.screenshot('agenthub-skills.png')
+        self.page.get_by_role('button', name='Вставить $review').click()
+        expect(self.page.locator('#prompt')).to_have_value('$review\n\n')
+        expect(self.page.locator('#profile-model')).to_have_text('changed-model')
+        self.assertEqual(config.read_text(), original)
+        self.page.set_viewport_size({'width': 390, 'height': 844})
+        self.page.locator('[data-settings="agents"]').click()
+        expect(self.page.locator('#profile-name')).to_be_visible()
+        self.assertLessEqual(self.page.evaluate('document.documentElement.scrollWidth'), 390)
+        self.screenshot('agenthub-profiles-mobile.png')
+        self.page.once('dialog', lambda dialog: dialog.accept())
+        self.page.locator('#delete-profile').click()
+        expect(self.page.locator('#settings-notice')).to_contain_text('Профиль удалён')
+        self.page.locator('#close-settings').click()
+        expect(self.page.locator('#profile-model')).to_have_text('По настройкам Codex')
+        self.page.locator('.task-row').click()
+        expect(self.page.locator('#profile-model')).to_have_text('fixture-model')
+
+    def test_legacy_history_does_not_claim_current_profile_settings(self):
+        task = self.fixture.start()
+        task = self.fixture.wait_task(task['id'], {'completed'})
+        task['run_profile'] = {}
+        def legacy_page(route):
+            route.fulfill(status=200, content_type='application/json', body=json.dumps({'items': [task]}))
+        self.page.route('**/api/local/tasks', legacy_page)
+        self.page.reload()
+        expect(self.page.locator('.task-row')).to_have_count(1)
+        self.page.locator('.task-row').click()
+        expect(self.page.locator('#profile-model')).to_have_text('Не зафиксирована')
+        expect(self.page.locator('#profile-mcp-count')).to_have_text('Не зафиксировано')
 
 
 if __name__ == '__main__':

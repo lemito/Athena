@@ -139,7 +139,25 @@ import json, os, sys, time
 if '--version' in sys.argv:
     print(os.getenv('FIXTURE_VERSION', 'codex-cli 0.180.0'))
     raise SystemExit(0)
-assert sys.argv[1:] == ['exec', '--json', '--color', 'never', '--sandbox', 'read-only', '--no-subagents', '--cd', os.environ['FIXTURE_PROJECT'], '-']
+arguments = list(sys.argv[1:])
+disabled_features = []
+while '--disable' in arguments:
+    index = arguments.index('--disable')
+    disabled_features.append(arguments[index + 1])
+    del arguments[index:index + 2]
+if disabled_features:
+    assert disabled_features == ['multi_agent', 'multi_agent_v2']
+if '--model' in arguments:
+    index = arguments.index('--model')
+    assert arguments[index + 1] == os.environ['FIXTURE_MODEL']
+    del arguments[index:index + 2]
+if '-c' in arguments:
+    index = arguments.index('-c')
+    assert arguments[index + 1] == 'mcp_servers.' + os.environ['FIXTURE_EXPECT_MCP'] + '.enabled=false'
+    del arguments[index:index + 2]
+assert arguments == ['exec', '--json', '--color', 'never', '--sandbox', 'read-only', '--no-subagents', '--cd', os.environ['FIXTURE_PROJECT'], '-']
+if os.getenv('FIXTURE_ARGUMENTS'):
+    open(os.environ['FIXTURE_ARGUMENTS'], 'w').write(json.dumps(sys.argv[1:]))
 if os.getenv('FIXTURE_RECORD'):
     open(os.environ['FIXTURE_RECORD'], 'w').write('started')
 if os.getenv('FIXTURE_NO_READ'):
@@ -548,8 +566,21 @@ emit({'type':'turn.completed','usage':{'input_tokens':10,'output_tokens':5}})
                 time.sleep(.02)
             self.fail('web task did not reach expected state')
         try:
-            task = request('tasks', {'prompt': 'Inspect this fixture', 'project': str(self.root)})
+            profile_home = self.root / 'codex-home'
+            profile_home.mkdir()
+            (profile_home / 'config.toml').write_text('[mcp_servers.fixture]\ncommand="/nonexistent-fixture"\n')
+            arguments_file = self.root / 'received-arguments.json'
+            server.tasks.environment = dict(self.env, HOME=str(self.root), CODEX_HOME=str(profile_home),
+                                            FIXTURE_MODEL='fixture-model', FIXTURE_EXPECT_MCP='fixture',
+                                            FIXTURE_ARGUMENTS=str(arguments_file))
+            profile = request('profiles', {'name': 'Reviewer', 'model': 'fixture-model', 'disabled_mcp': ['fixture']})
+            task = request('tasks', {'prompt': 'Inspect this fixture', 'project': str(self.root),
+                                     'profile_id': profile['id'], 'profile_version': profile['version']})
             wait(task['id'], lambda row: row['state'] == 'completed')
+            arguments = json.loads(arguments_file.read_text())
+            self.assertEqual(arguments[arguments.index('--model') + 1], 'fixture-model')
+            self.assertIn('mcp_servers.fixture.enabled=false', arguments)
+            self.assertEqual(task['run_profile']['sandbox'], 'read-only')
             history = request(f"tasks/{task['id']}/events")['items']
             self.assertEqual(history[1]['payload']['text'], 'Inspect this fixture')
             self.assertTrue(any(event['kind'] == 'usage' for event in history))

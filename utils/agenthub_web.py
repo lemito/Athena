@@ -22,6 +22,9 @@ import time
 from urllib.parse import parse_qs, urlsplit
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from agenthub_profiles import DEFAULT_PROFILE, inventory, settings
+
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'services/gateway/web'
 ACTIVE = ('starting', 'running', 'stopping')
@@ -83,9 +86,15 @@ class Tasks:
                 task TEXT NOT NULL, sequence INTEGER NOT NULL, id TEXT NOT NULL,
                 kind TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(task,sequence));
             CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY,digest TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY,name TEXT NOT NULL,
+                model TEXT NOT NULL,disabled_mcp TEXT NOT NULL,version INTEGER NOT NULL);
             UPDATE tasks SET state='interrupted', error='Console stopped unexpectedly. Start a new task.'
                 WHERE state IN ('starting','running','stopping');
         ''')
+        if 'run_profile' not in {row[1] for row in self.db.execute('PRAGMA table_info(tasks)')}:
+            self.db.execute("ALTER TABLE tasks ADD COLUMN run_profile TEXT NOT NULL DEFAULT '{}'")
+        with self.db:
+            self.db.execute('INSERT OR IGNORE INTO profiles VALUES (?,?,?,?,?)', (DEFAULT_PROFILE, 'Codex', '', '[]', 1))
         # Raw prompts are needed only until the child reads them. Never replay a
         # prompt after a crash: a model may already have performed the task.
         for prompt in self.directory.glob('*.prompt'):
@@ -93,32 +102,91 @@ class Tasks:
 
     def rows(self):
         with self.guard:
-            return [dict(row) for row in self.db.execute('SELECT * FROM tasks ORDER BY created_at DESC LIMIT 200')]
+            return [self.task_value(row) for row in self.db.execute('SELECT * FROM tasks ORDER BY created_at DESC LIMIT 200')]
+
+    @staticmethod
+    def task_value(row):
+        result = dict(row)
+        result['run_profile'] = json.loads(result['run_profile'])
+        return result
 
     def task(self, task_id):
         row = self.db.execute('SELECT * FROM tasks WHERE id=?', (task_id,)).fetchone()
         if row is None:
             raise Rejected(404, 'Task not found')
-        return dict(row)
+        return self.task_value(row)
+
+    def profiles(self):
+        with self.guard:
+            return [{**dict(row), 'disabled_mcp': json.loads(row['disabled_mcp'])} for row in self.db.execute('SELECT * FROM profiles ORDER BY rowid')]
+
+    def save_profile(self, body):
+        if not isinstance(body, dict) or set(body) - {'id', 'name', 'model', 'disabled_mcp', 'version'}:
+            raise Rejected(400, 'Unsupported profile fields')
+        name = body.get('name')
+        if not isinstance(name, str) or not name.strip() or len(name.encode()) > 100:
+            raise Rejected(400, 'Invalid profile name')
+        value = settings(body)
+        profile_id = body.get('id', uuid.uuid4().hex)
+        if not isinstance(profile_id, str) or not re.fullmatch('[0-9a-f]{32}', profile_id):
+            raise Rejected(400, 'Invalid profile ID')
+        with self.guard:
+            previous = self.db.execute('SELECT version FROM profiles WHERE id=?', (profile_id,)).fetchone()
+            if previous is not None and (type(body.get('version')) is not int or body['version'] != previous[0]):
+                raise Rejected(409, 'Profile changed. Reload before saving.')
+            if previous is None and len(self.profiles()) >= 30:
+                raise Rejected(507, 'Profile limit reached')
+            version = previous[0] + 1 if previous else 1
+            with self.db:
+                self.db.execute('INSERT INTO profiles VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,model=excluded.model,disabled_mcp=excluded.disabled_mcp,version=excluded.version',
+                                (profile_id, name.strip(), value['model'], json.dumps(value['disabled_mcp']), version))
+            return {**value, 'id': profile_id, 'name': name.strip(), 'version': version}, bool(previous)
+
+    def project(self, value):
+        try:
+            project = Path(value).resolve(strict=True)
+            if not project.is_dir() or not any(project.is_relative_to(root) for root in self.roots):
+                raise ValueError()
+            return project
+        except (TypeError, ValueError, OSError):
+            raise Rejected(400, 'Choose a project inside an allowed directory') from None
+
+    def delete_profile(self, profile_id, body):
+        if profile_id == DEFAULT_PROFILE:
+            raise Rejected(400, 'The default profile cannot be deleted')
+        if not isinstance(body, dict) or set(body) != {'version'} or type(body['version']) is not int:
+            raise Rejected(400, 'Profile version is required')
+        with self.guard:
+            previous = self.db.execute('SELECT version FROM profiles WHERE id=?', (profile_id,)).fetchone()
+            if previous and previous[0] != body['version']:
+                raise Rejected(409, 'Profile changed. Reload before deleting.')
+            with self.db:
+                self.db.execute('DELETE FROM profiles WHERE id=?', (profile_id,))
+        return {'deleted': profile_id}
+
+    def catalog(self, project):
+        return inventory(self.project(project), self.roots, self.environment)
 
     def start(self, body):
-        if not isinstance(body, dict) or set(body) - {'id', 'prompt', 'title', 'project'}:
+        if not isinstance(body, dict) or set(body) - {'id', 'prompt', 'title', 'project', 'profile_id', 'profile_version'}:
             raise Rejected(400, 'Unsupported task fields')
         prompt, project, title = body.get('prompt'), body.get('project'), body.get('title', 'Codex task')
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt.encode('utf-8')) > 65536:
             raise Rejected(400, 'Prompt must contain 1–65536 UTF-8 bytes')
         if not isinstance(title, str) or not title.strip() or len(title.encode('utf-8')) > 200:
             raise Rejected(400, 'Title must contain 1–200 UTF-8 bytes')
-        try:
-            project = Path(project).resolve(strict=True)
-            if not project.is_dir() or not any(project.is_relative_to(root) for root in self.roots):
-                raise ValueError()
-        except (TypeError, ValueError, OSError):
-            raise Rejected(400, 'Choose a project inside an allowed directory') from None
+        project = self.project(project)
         task_id = body.get('id', uuid.uuid4().hex)
         if not isinstance(task_id, str) or not re.fullmatch('[0-9a-f]{32}', task_id):
             raise Rejected(400, 'Invalid task ID')
-        digest = hashlib.sha256(json.dumps([prompt, title.strip(), str(project)]).encode()).hexdigest()
+        intent = [prompt, title.strip(), str(project)]
+        if ('profile_id' in body) != ('profile_version' in body):
+            raise Rejected(400, 'Profile ID and version are required together')
+        if 'profile_id' in body:
+            if not isinstance(body['profile_id'], str) or type(body.get('profile_version')) is not int:
+                raise Rejected(400, 'Profile ID and version are required')
+            intent.extend([body['profile_id'], body['profile_version']])
+        digest = hashlib.sha256(json.dumps(intent).encode()).hexdigest()
         with self.guard:
             previous = self.db.execute('SELECT digest FROM requests WHERE id=?', (task_id,)).fetchone()
             if previous is not None:
@@ -129,13 +197,22 @@ class Tasks:
                 raise Rejected(409, 'Another task is running. Stop it or wait for completion.')
             if self.db.execute('SELECT count(*) FROM tasks').fetchone()[0] >= 200:
                 raise Rejected(507, 'Local history has reached 200 tasks. Use another state directory.')
+            profile = next((row for row in self.profiles() if row['id'] == body.get('profile_id', DEFAULT_PROFILE)), None)
+            if profile is None or ('profile_id' in body and profile['version'] != body['profile_version']):
+                raise Rejected(409, 'Profile changed or was not found. Reload before starting.')
+            if profile['disabled_mcp']:
+                catalog = self.catalog(project)
+                known = {row['name'] for row in catalog['mcp'] if row['controllable']}
+                if catalog['warnings'] or not set(profile['disabled_mcp']).issubset(known):
+                    raise Rejected(409, 'MCP configuration changed. Review this profile before starting.')
+            run_profile = {**profile, 'provider': 'codex', 'sandbox': 'read-only', 'subagents': False}
             path = self.directory / (task_id + '.prompt')
             with os.fdopen(private_file(path), 'w') as file:
                 file.write(prompt)
             try:
                 with self.db:
-                    self.db.execute('INSERT INTO tasks(id,title,project,state,created_at) VALUES (?,?,?,?,?)',
-                                    (task_id, title.strip(), str(project), 'starting', time.time()))
+                    self.db.execute('INSERT INTO tasks(id,title,project,state,created_at,run_profile) VALUES (?,?,?,?,?,?)',
+                                    (task_id, title.strip(), str(project), 'starting', time.time(), json.dumps(run_profile)))
                     self.db.execute('INSERT INTO requests VALUES (?,?)', (task_id, digest))
                 self.worker = threading.Thread(target=self.execute, args=(task_id, path), daemon=True)
                 self.worker.start()
@@ -176,9 +253,11 @@ class Tasks:
                 # unsafe in a threaded HTTP server, and shell execution is absent.
                 command = [sys.executable, str(Path(__file__).resolve()), '--worker', str(os.getpid()),
                            str(self.binary), 'run', '--state', str(self.state), '--project', task['project'],
-                           '--prompt-file', str(prompt), '--title', task['title'], '--codex', self.codex, '--offline']
+                           '--prompt-file', str(prompt), '--title', task['title'], '--codex', str(ROOT / 'utils/agenthub_codex.py'), '--offline']
+                environment = dict(os.environ if self.environment is None else self.environment,
+                                   ATHENA_AGENT_CODEX=self.codex, ATHENA_AGENT_RUN_PROFILE=json.dumps(task['run_profile']))
                 process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                           text=True, env=self.environment, start_new_session=True)
+                                           text=True, env=environment, start_new_session=True)
                 self.process = process
                 with self.db:
                     self.db.execute("UPDATE tasks SET state='running' WHERE id=?", (task_id,))
@@ -324,6 +403,17 @@ class Handler(BaseHTTPRequestHandler):
             if not post and url.path == '/api/local/config':
                 return self.reply(200, {'project_roots': [str(root) for root in self.server.tasks.roots],
                                         'provider': 'codex', 'sandbox': 'read-only'})
+            if url.path == '/api/local/profiles':
+                if post:
+                    profile, changed = self.server.tasks.save_profile(body)
+                    return self.reply(200 if changed else 201, profile)
+                return self.reply(200, {'items': self.server.tasks.profiles()})
+            if not post and url.path == '/api/local/catalog':
+                project = parse_qs(url.query).get('project', [str(self.server.tasks.roots[0])])[0]
+                return self.reply(200, self.server.tasks.catalog(project))
+            profile_delete = re.fullmatch(r'/api/local/profiles/([0-9a-f]{32})/delete', url.path)
+            if post and profile_delete:
+                return self.reply(200, self.server.tasks.delete_profile(profile_delete[1], body))
             if url.path == '/api/local/tasks':
                 return self.reply(201, self.server.tasks.start(body)) if post else self.reply(200, {'items': self.server.tasks.rows()})
             match = re.fullmatch(r'/api/local/tasks/([0-9a-f]{32})/(stop|events)', url.path)

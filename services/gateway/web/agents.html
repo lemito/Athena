@@ -12,6 +12,7 @@
   <div class="workspace">
     <aside class="sidebar" aria-label="Задачи">
       <a class="brand" href="/" aria-label="AgentHub"><span class="brand-mark" aria-hidden="true">a</span><span>Athena <strong>AgentHub</strong></span><span class="local-badge">local</span></a>
+      <nav class="workspace-tools" aria-label="Окружение агента"><button type="button" data-settings="agents">Агенты</button><button type="button" data-settings="skills">Skills</button><button type="button" data-settings="mcp">MCP</button></nav>
       <button class="new-task" id="new-task" type="button"><span aria-hidden="true">＋</span> Новая задача <kbd>N</kbd></button>
       <label class="search"><span class="sr-only">Поиск задач</span><input id="task-search" type="search" placeholder="Найти задачу…" autocomplete="off"></label>
       <div class="list-label"><span>Задачи</span><span id="task-count">0</span></div>
@@ -45,12 +46,13 @@
 
       <section class="composer-area" id="composer-area">
         <form id="task-form">
+          <div class="composer-profile"><label for="agent-profile">Профиль</label><select id="agent-profile" aria-label="Профиль запуска"></select><button type="button" id="configure-profile">Настроить</button></div>
           <div class="composer-top"><label for="task-title">Название</label><input id="task-title" maxlength="200" placeholder="Например, ревью авторизации" autocomplete="off"></div>
           <label for="prompt" class="sr-only">Задание для Codex</label>
           <textarea id="prompt" required maxlength="65536" placeholder="Опишите задачу для Codex…" rows="4"></textarea>
           <div class="composer-bottom"><span class="provider-pill"><span class="provider-icon" aria-hidden="true">✳</span> Codex</span><span class="sandbox-label">Только чтение</span><button class="start-button" id="start-task" type="submit">Запустить <span aria-hidden="true">↑</span></button></div>
         </form>
-        <p class="composer-hint">Используется ваш вход в Codex. Файлы проекта остаются без изменений. <span>Ctrl + Enter — запустить</span></p>
+        <p class="composer-hint">Файловые команды — только чтение. MCP — по разрешениям подключения. <span>Ctrl + Enter — запустить</span></p>
       </section>
       <div id="running-bar" class="running-bar" hidden><div><span class="running-dot"></span><span id="running-label">Codex выполняет задачу</span></div><button id="stop-task" class="stop-button" type="button"><span aria-hidden="true">■</span> Остановить</button></div>
     </main>
@@ -58,10 +60,34 @@
     <aside class="inspector" aria-label="Параметры выполнения">
       <header><h2>Выполнение</h2><span class="inspector-symbol" aria-hidden="true">◫</span></header>
       <section class="inspector-section"><h3>Проект</h3><label class="sr-only" for="project">Каталог проекта</label><input id="project" placeholder="/path/to/project" autocomplete="off"><p class="help-text">Каталог на машине, где запущена консоль.</p><details><summary>Разрешённые каталоги</summary><ul id="project-roots"></ul></details></section>
-      <section class="inspector-section"><h3>Агент</h3><div class="agent-identity"><span class="agent-avatar" aria-hidden="true">✳</span><div><strong>Codex CLI</strong><small>Ваш локальный клиент</small></div></div><dl><div><dt>Режим</dt><dd>Только чтение</dd></div><div><dt>Изменение файлов</dt><dd>Отключено</dd></div><div><dt>Продолжение диалога</dt><dd>Новый запуск</dd></div></dl></section>
+      <section class="inspector-section"><h3>Агент</h3><div class="agent-identity"><span class="agent-avatar" aria-hidden="true">✳</span><div><strong id="profile-summary-name">Codex CLI</strong><small>Ваш локальный клиент</small></div></div><dl><div><dt>Модель</dt><dd id="profile-model">По настройкам Codex</dd></div><div><dt>Режим</dt><dd>Только чтение</dd></div><div><dt>Субагенты</dt><dd>Отключены</dd></div><div><dt>MCP заблокировано</dt><dd id="profile-mcp-count">0</dd></div><div><dt>Продолжение диалога</dt><dd>Новый запуск</dd></div></dl></section>
       <section class="inspector-section" id="task-details" hidden><h3>О задаче</h3><dl><div><dt>Состояние</dt><dd id="detail-state"></dd></div><div><dt>Создана</dt><dd id="detail-created"></dd></div><div><dt>События</dt><dd id="detail-events">0</dd></div></dl><label class="detail-label" for="session-id">Сессия</label><input id="session-id" readonly aria-label="Идентификатор сессии"></section>
       <div class="inspector-note"><span aria-hidden="true">◇</span><p>Одна активная задача на устройство. История сохраняется локально после перезапуска консоли.</p></div>
     </aside>
   </div>
+  <dialog id="agent-settings" class="agent-settings" aria-labelledby="settings-title">
+    <header class="settings-heading"><div><h2 id="settings-title">Окружение агента</h2><p>Профили и инструменты для следующих запусков</p></div><button type="button" id="close-settings" class="icon-button" aria-label="Закрыть настройки">×</button></header>
+    <nav class="settings-tabs" aria-label="Разделы настроек"><button type="button" data-settings-tab="agents" aria-pressed="true">Агенты</button><button type="button" data-settings-tab="skills" aria-pressed="false">Skills <span id="skills-count">—</span></button><button type="button" data-settings-tab="mcp" aria-pressed="false">MCP <span id="mcp-count">—</span></button></nav>
+    <div class="settings-scope"><label for="settings-profile">Профиль</label><select id="settings-profile"></select><button id="new-profile" class="text-button" type="button">＋ Создать профиль</button></div>
+    <form id="profile-form" class="settings-content">
+      <section id="settings-agents">
+        <div class="profile-fields"><label>Название профиля<input id="profile-name" maxlength="100" autocomplete="off" placeholder="Например, ревью проекта"></label><label>Модель<input id="profile-model-input" maxlength="100" autocomplete="off" placeholder="По настройкам Codex"></label></div>
+        <p class="settings-help">Пустое поле модели сохраняет выбор Codex. Указанное имя применяется только к новым задачам этого профиля.</p>
+        <button type="button" id="delete-profile" class="text-button delete-profile" disabled>Удалить профиль</button>
+        <div class="capability-summary"><span class="agent-avatar" aria-hidden="true">✳</span><div><strong>Codex CLI 0.180.0</strong><p>Запуск и остановка доступны. Файловые команды — только чтение. Субагенты и интерактивные подтверждения пока отключены.</p></div></div>
+        <h3>Инструкции проекта</h3><p class="settings-help">Найденные файлы. Их применение определяется настройками и доверием Codex.</p><ul id="instruction-files" class="source-list"></ul>
+      </section>
+      <section id="settings-skills" hidden>
+        <p class="settings-help">Локальные skills из каталогов пользователя и проекта. Вставьте упоминание в задание, чтобы запросить нужный skill. Каталог плагинов здесь пока не отображается.</p>
+        <label class="search"><span class="sr-only">Поиск skills</span><input id="skill-search" type="search" placeholder="Найти skill…" autocomplete="off"></label><div id="skill-catalog" class="catalog-list"></div>
+      </section>
+      <section id="settings-mcp" hidden>
+        <p class="settings-help">Серверы из конфигурации Codex. Отметьте «Блокировать», чтобы отключить сервер для задач этого профиля. Конфигурация на диске останется прежней.</p>
+        <p class="settings-help">Соединения не проверялись, серверы при просмотре не запускаются. Список доступных инструментов появится в следующем срезе.</p><div id="mcp-catalog" class="catalog-list"></div>
+      </section>
+    </form>
+    <p id="settings-notice" class="settings-notice" role="status" hidden></p>
+    <footer class="settings-footer"><button id="refresh-catalog" type="button" class="secondary">Обновить каталог</button><span id="profile-version" class="settings-help"></span><button type="submit" form="profile-form" id="save-profile" class="start-button">Сохранить профиль</button></footer>
+  </dialog>
 </body>
 </html>
