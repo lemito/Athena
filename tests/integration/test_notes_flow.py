@@ -121,9 +121,27 @@ def test_native_notes_flow(tmp_path):
         storage = runpy.run_path(str(root / 'deploy/ytsaurus/manage.py'))['Client'](
             os.environ['ATHENA_YT_PROXY'], os.environ['ATHENA_YT_TOKEN'])
         table = os.getenv('ATHENA_YT_TABLE', '//home/athena/dev/bookkeeper/notes')
-        bulk = [dict(owner_id=owner, note_id=uuid.uuid4().hex, title='Page', body='Text',
+        bulk = [dict(owner_id=owner, note_id=uuid.uuid4().hex, title='Page', body='\x01' * 65536,
                      tags='[]', created_at=1, updated_at=1, version=1) for _ in range(101)]
-        storage.call('insert_rows', {'path': table}, rows=bulk)
+        for offset in range(0, len(bulk), 16):
+            storage.call('insert_rows', {'path': table}, rows=bulk[offset:offset + 16])
+        seen = set()
+        cursor = None
+        while True:
+            page = call('GET', '/notes', 200, params={
+                'limit': 1, **({'cursor': cursor} if cursor else {})}).json()
+            for listed in page['notes']:
+                assert listed['id'] not in seen
+                seen.add(listed['id'])
+            cursor = page['cursor']
+            if not cursor:
+                break
+        assert seen == {note['id'], second['id']} | {row['note_id'] for row in bulk}
+        missing = call('POST', '/notes/search', 200, json={'query': 'absent-needle', 'limit': 1}).json()
+        assert missing['notes'] == [] and missing['cursor']
+        tail = call('POST', '/notes/search', 200, json={
+            'query': 'absent-needle', 'limit': 1, 'cursor': missing['cursor']}).json()
+        assert tail['notes'] == [] and tail['cursor'] is None
         empty = call('GET', '/notes?tag=missing', 200).json()
         assert empty['notes'] == [] and empty['cursor']
         final = call('GET', '/notes?tag=missing&cursor=' + empty['cursor'], 200).json()
