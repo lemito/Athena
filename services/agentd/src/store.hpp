@@ -25,7 +25,8 @@ class Store {
   void Credentials(const Json& response, const std::string& server = {},
                    const std::string& ca_file = {});
   void Device(const std::string& id, const std::string& token);
-  std::string Create(const std::string& title);
+  std::string Create(const std::string& title,
+                     const std::string& archive_task = {});
   void Queue(const std::string& session, const std::string& kind,
              const Json& payload, bool terminal = false);
   void Finish(const std::string& session, const std::string& state);

@@ -23,15 +23,17 @@ class Element {
 const elements = new Map();
 const get = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
 let refreshes = 0;
+let holdUnauthorized = false, releaseUnauthorized;
 const requests = [];
 const hostile = '<img src=x onerror=alert(1)>';
 async function fetch(path, options) {
   requests.push(path);
+  if (holdUnauthorized && path !== '/auth/refresh') return new Promise(resolve => { releaseUnauthorized = () => resolve({ok: false, status: 401}); });
   let json;
   if (path === '/auth/refresh') {
     ++refreshes;
     assert.equal(options.credentials, 'same-origin');
-    json = {access_token: 'access-test'};
+    json = {access_token: 'access-test', user: {id: refreshes > 1 ? 'other-owner' : 'owner'}};
   } else {
     assert.equal(options.headers.Authorization, 'Bearer access-test');
     if (path === '/api/v1/devices') json = {items: [{id: 'device', name: hostile, platform: 'linux', revoked: false}], next_after: ''};
@@ -59,6 +61,19 @@ vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
   await vm.runInContext('hubLoadEvents()', context);
   assert.equal(get('hub-events').children.length, 1);
   assert.equal(requests.at(-1), '/api/v1/sessions/session/events?after=1');
+  holdUnauthorized = true;
+  const oldRequest = vm.runInContext('hubLoadEvents()', context);
+  await new Promise(setImmediate);
+  await assert.rejects(vm.runInContext('hubRefreshAccess()', context), /Account changed/);
+  releaseUnauthorized();
+  await assert.rejects(oldRequest, /Account changed/);
+  assert.equal(refreshes, 2);  // the delayed 401 must not refresh or replay as B
+  assert.equal(get('hub-events').children.length, 0);
+  assert.equal(get('hub-sessions').children.length, 0);
+  assert.equal(get('hub-devices').children.length, 0);
+  assert.equal(vm.runInContext('hubSession', context), '');
+  assert.equal(vm.runInContext('hubSequence', context), 0);
+  assert.equal(vm.runInContext('hubAccess', context), '');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 '''
     result = subprocess.run(

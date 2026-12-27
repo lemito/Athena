@@ -12,6 +12,15 @@ let catalog = {skills: [], mcp: [], instructions: [], warnings: []}, settingsTab
 let profileOptionsKey = '', savingProfile = false;
 let catalogLoading = false, catalogProject = '';
 const fragments = new Map();
+let controlToken = sessionStorage.getItem('athena-control') || '';
+const submissionKey = 'athena-pending-submission';
+try { pendingSubmission = JSON.parse(sessionStorage.getItem(submissionKey)); } catch {}
+function rememberSubmission(value) {
+  // Persist before sending: a reload after a lost response must reuse the ID.
+  if (value) sessionStorage.setItem(submissionKey, JSON.stringify(value));
+  else sessionStorage.removeItem(submissionKey);
+  pendingSubmission = value;
+}
 
 function notice(message = '') { el('notice').textContent = message; el('notice').hidden = !message; }
 function activeTask() { return tasks.find(task => activeStates.has(task.state)); }
@@ -22,12 +31,12 @@ function connection(value) {
   controls();
 }
 async function api(path, body, token) {
-  const options = {credentials: 'same-origin', headers: {}};
+  const options = {credentials: 'omit', headers: {}};
   if (body !== undefined) {
     options.method = 'POST'; options.headers['Content-Type'] = 'application/json';
     options.body = JSON.stringify(body);
   }
-  if (token) options.headers.Authorization = `Bearer ${token}`;
+  if (token || controlToken) options.headers.Authorization = `Bearer ${token || controlToken}`;
   const response = await fetch('/api/local/' + path, options);
   if (!response.ok) {
     if (response.status === 401) {
@@ -194,7 +203,14 @@ async function refresh() {
   try {
     const page = await api('tasks');
     if (version !== listVersion) return;
-    tasks = page.items; connection(true); renderTasks();
+    tasks = page.items;
+    if (pendingSubmission && tasks.some(task => task.id === pendingSubmission.id)) {
+      const id = pendingSubmission.id;
+      el('prompt').value = ''; el('task-title').value = '';
+      rememberSubmission(null);
+      await selectTask(id);
+    }
+    connection(true); renderTasks();
     await loadEvents(); retryDelay = 1000;
   } finally { refreshing = false; }
 }
@@ -217,12 +233,22 @@ function schedule() {
 async function connect() {
   try {
     const params = new URLSearchParams(location.hash.slice(1)), token = params.get('token');
-    if (token) { history.replaceState(null, '', location.pathname + location.search); await api('connect', {}, token); }
+    if (token) {
+      history.replaceState(null, '', location.pathname + location.search);
+      await api('connect', {}, token);
+      controlToken = token; sessionStorage.setItem('athena-control', token);
+    }
     const config = await api('config');
     el('project-roots').replaceChildren();
     for (const path of config.project_roots) { const item = document.createElement('li'); item.textContent = path; el('project-roots').append(item); }
     el('project').dataset.default = config.project_roots[0];
     if (!selected) el('project').value = config.project_roots[0];
+    if (pendingSubmission && !selected) {
+      el('prompt').value = pendingSubmission.prompt;
+      el('task-title').value = pendingSubmission.title;
+      el('project').value = pendingSubmission.project;
+      activeProfile = pendingSubmission.profile_id;
+    }
     await loadProfiles();
     el('access-panel').hidden = true; connection(true); el('welcome').hidden = !!selected;
     await refresh(); notice(); schedule();
@@ -236,10 +262,10 @@ el('task-form').addEventListener('submit', async event => {
   const draft = {prompt: el('prompt').value, title: el('task-title').value.trim() || 'Задача Codex', project: el('project').value,
     profile_id: profile.id, profile_version: profile.version};
   if (!draft.prompt.trim()) return el('prompt').focus();
-  if (!pendingSubmission || ['prompt', 'title', 'project', 'profile_id', 'profile_version'].some(key => pendingSubmission[key] !== draft[key])) pendingSubmission = {...draft, id: crypto.randomUUID().replaceAll('-', '')};
+  if (!pendingSubmission || ['prompt', 'title', 'project', 'profile_id', 'profile_version'].some(key => pendingSubmission[key] !== draft[key])) rememberSubmission({...draft, id: crypto.randomUUID().replaceAll('-', '')});
   requestPending = true; controls(); notice();
   try {
-    const task = await api('tasks', pendingSubmission); pendingSubmission = null;
+    const task = await api('tasks', pendingSubmission); rememberSubmission(null);
     el('prompt').value = ''; el('task-title').value = '';
     ++listVersion; tasks = [task, ...tasks.filter(item => item.id !== task.id)];
     await selectTask(task.id); schedule();
@@ -362,7 +388,7 @@ function renderCatalog() {
     const row = catalogRow(skill.name, skill.description, skill.path);
     const button = document.createElement('button'); button.type = 'button'; button.className = 'secondary';
     button.textContent = skill.invocable ? `Вставить $${skill.name}` : 'Только просмотр'; button.disabled = !skill.invocable || requestPending || catalogLoading;
-    button.addEventListener('click', () => { newTask(); const mention = '$' + skill.name; if (!el('prompt').value.includes(mention)) el('prompt').value = mention + '\n\n' + el('prompt').value; el('agent-settings').close(); el('prompt').focus(); });
+    button.addEventListener('click', () => { const project = catalogProject; newTask(); el('project').value = project; const mention = '$' + skill.name; if (!el('prompt').value.includes(mention)) el('prompt').value = mention + '\n\n' + el('prompt').value; el('agent-settings').close(); el('prompt').focus(); });
     row.append(button); el('skill-catalog').append(row);
   }
   if (!el('skill-catalog').children.length) { const empty = document.createElement('p'); empty.className = 'settings-help'; empty.textContent = query ? 'Подходящих skills нет.' : 'Локальные skills не найдены.'; el('skill-catalog').append(empty); }

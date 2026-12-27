@@ -116,6 +116,15 @@ Store::Store(const std::string& directory) {
       "INTEGER NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL,payload TEXT NOT "
       "NULL,PRIMARY KEY(session,sequence),FOREIGN KEY(session) REFERENCES "
       "sessions(id));"
+      "CREATE TABLE IF NOT EXISTS archived_sessions(task TEXT PRIMARY KEY,"
+      "session TEXT NOT NULL UNIQUE REFERENCES sessions(id));"
+      "CREATE TABLE IF NOT EXISTS event_history(session TEXT NOT NULL,sequence "
+      "INTEGER NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL,payload TEXT NOT "
+      "NULL,PRIMARY KEY(session,sequence));"
+      "CREATE TRIGGER IF NOT EXISTS archive_event AFTER INSERT ON events "
+      "WHEN EXISTS(SELECT 1 FROM archived_sessions WHERE session=NEW.session) "
+      "BEGIN INSERT INTO event_history VALUES(NEW.session,NEW.sequence,NEW.id,"
+      "NEW.kind,NEW.payload); END;"
       "UPDATE sessions SET state='interrupted' WHERE state='running';");
 }
 Store::~Store() {
@@ -184,13 +193,29 @@ void Store::Device(const std::string& id, const std::string& token) {
     throw;
   }
 }
-std::string Store::Create(const std::string& title) {
+std::string Store::Create(const std::string& title,
+                          const std::string& archive_task) {
   const auto id = NewId();
-  Statement query(db_, "INSERT INTO sessions(id,title,device) VALUES (?,?,?)");
-  query.Bind(1, id);
-  query.Bind(2, title);
-  query.Bind(3, Get("device"));
-  query.Next();
+  Exec("BEGIN IMMEDIATE");
+  try {
+    Statement query(db_,
+                    "INSERT INTO sessions(id,title,device) VALUES (?,?,?)");
+    query.Bind(1, id);
+    query.Bind(2, title);
+    query.Bind(3, Get("device"));
+    query.Next();
+    if (!archive_task.empty()) {
+      Statement archive(
+          db_, "INSERT INTO archived_sessions(task,session) VALUES (?,?)");
+      archive.Bind(1, archive_task);
+      archive.Bind(2, id);
+      archive.Next();
+    }
+    Exec("COMMIT");
+  } catch (...) {
+    Exec("ROLLBACK");
+    throw;
+  }
   return id;
 }
 void Store::Queue(const std::string& session, const std::string& kind,
@@ -282,7 +307,10 @@ void Store::Ack(const std::string& session, long long sequence) {
   query.Next();
 }
 long long Store::PendingCount() {
-  Statement query(db_, "SELECT count(*) FROM events");
+  Statement query(db_,
+                  "SELECT (SELECT count(*) FROM events) + "
+                  "(SELECT count(*) FROM sessions WHERE state != 'running' AND "
+                  "terminal=0)");
   query.Next();
   return query.Number(0);
 }

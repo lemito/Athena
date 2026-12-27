@@ -494,6 +494,9 @@ void Drain(Store& store, Client& client, const Session& session) {
       return;
     }
     for (const auto& event : events) {
+      if (stopped) {
+        return;
+      }
       Builder body;
       body["id"] = event.id;
       body["sequence"] = event.sequence;
@@ -530,6 +533,10 @@ void Sync(Store& store, Client& client) {
       store.Created(session.id);
     }
     Drain(store, client, session);
+  }
+  // Deliver saved events from every session before allocating terminals.
+  // Later offline sessions may own all available queue capacity.
+  for (const auto& session : store.Sessions()) {
     if (session.state != "running" && !session.terminal && !stopped) {
       Builder terminal;
       terminal["state"] = session.state;
@@ -573,7 +580,7 @@ int Main(int argc, char** argv) {
     } else if ((key == "--state" || key == "--server" || key == "--email" ||
                 key == "--name" || key == "--codex" || key == "--project" ||
                 key == "--prompt-file" || key == "--title" ||
-                key == "--ca-file") &&
+                key == "--ca-file" || key == "--archive-task") &&
                index + 1 < argc) {
       options[key] = argv[++index];
     } else {
@@ -587,6 +594,9 @@ int Main(int argc, char** argv) {
     return options[key];
   };
   const auto codex = options.contains("--codex") ? options["--codex"] : "codex";
+  if (options.contains("--archive-task") && command != "run") {
+    throw Failure("--archive-task is supported only with run");
+  }
   if (options.contains("--ca-file") && command != "login") {
     throw Failure("--ca-file is supported only with login");
   }
@@ -673,6 +683,14 @@ int Main(int argc, char** argv) {
       throw Failure("device already registered in this local state");
     }
     for (int attempt = 0; attempt < 2; ++attempt) {
+      // Persist the recovery phase before DELETE: both a lost response and
+      // a crash after revocation must resume with DELETE, never POST.
+      auto revoking = store.Get("revoking_device");
+      if (!revoking.empty()) {
+        client.Request("DELETE", "/api/v1/devices/" + revoking);
+        store.Set("pending_device", "");
+        store.Set("revoking_device", "");
+      }
       auto id = store.Get("pending_device");
       if (id.empty()) {
         id = NewId();
@@ -696,8 +714,10 @@ int Main(int argc, char** argv) {
       }
       // A previous response was lost. Revoke that credential before issuing
       // another.
+      store.Set("revoking_device", id);
       client.Request("DELETE", "/api/v1/devices/" + id);
       store.Set("pending_device", "");
+      store.Set("revoking_device", "");
     }
     throw Failure("device registration was not confirmed");
   }
@@ -752,7 +772,16 @@ int Main(int argc, char** argv) {
     throw Failure("title exceeds UTF-8 byte limit");
   }
   title = redactor.Apply(Builder(title).ExtractValue()).As<std::string>();
-  const auto session = store.Create(title);
+  if (title.empty() || title.size() > 200) {
+    throw Failure("redacted title exceeds UTF-8 byte limit");
+  }
+  const auto archive_task = options["--archive-task"];
+  if (!archive_task.empty() && (archive_task.size() != 32 ||
+                                archive_task.find_first_not_of(
+                                    "0123456789abcdef") != std::string::npos)) {
+    throw Failure("invalid archive task ID");
+  }
+  const auto session = store.Create(title, archive_task);
   std::cout << "Session " << session << std::endl;
   const bool online = !options.contains("--offline");
   using Clock = std::chrono::steady_clock;
@@ -812,7 +841,7 @@ int Main(int argc, char** argv) {
             completed_turn = true;
           } else if (type == "turn.failed" || type == "error") {
             kind = "error";
-            failed_turn = true;
+            failed_turn = failed_turn || type == "turn.failed";
           } else if (item_type == "agent_message") {
             kind = "message";
           } else if (type == "item.started") {

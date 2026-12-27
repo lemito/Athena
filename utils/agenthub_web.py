@@ -5,7 +5,6 @@ from contextlib import closing
 import ctypes
 import fcntl
 import hashlib
-from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -70,6 +69,7 @@ class Tasks:
             raise ValueError('Another web console is using this state directory') from None
         self.guard = threading.RLock()
         self.process = None
+        self.process_task = None
         self.worker = None
         self.closed = False
         path = self.directory / 'tasks.sqlite3'
@@ -132,6 +132,8 @@ class Tasks:
             raise Rejected(400, 'Invalid profile ID')
         with self.guard:
             previous = self.db.execute('SELECT version FROM profiles WHERE id=?', (profile_id,)).fetchone()
+            if previous is None and 'version' in body:
+                raise Rejected(409, 'Profile was deleted. Reload before saving.')
             if previous is not None and (type(body.get('version')) is not int or body['version'] != previous[0]):
                 raise Rejected(409, 'Profile changed. Reload before saving.')
             if previous is None and len(self.profiles()) >= 30:
@@ -225,8 +227,6 @@ class Tasks:
 
     def snapshot(self, task_id):
         task = self.task(task_id)
-        if not task['session']:
-            return
         path = self.state / 'state.sqlite3'
         if not path.exists():
             return
@@ -236,8 +236,14 @@ class Tasks:
             raise Rejected(503, 'Daemon state must be a private regular file')
         after = self.db.execute('SELECT coalesce(max(sequence),0) FROM events WHERE task=?', (task_id,)).fetchone()[0]
         with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=1)) as source:
-            rows = source.execute('SELECT sequence,id,kind,payload FROM events WHERE session=? AND sequence>? ORDER BY sequence LIMIT 10000',
-                                  (task['session'], after)).fetchall()
+            durable = source.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='archived_sessions'").fetchone()
+            session = source.execute('SELECT session FROM archived_sessions WHERE task=?', (task_id,)).fetchone() if durable else None
+            if session and not task['session']:
+                with self.db:
+                    self.db.execute('UPDATE tasks SET session=? WHERE id=?', (session[0], task_id))
+            table = 'event_history' if session else 'events'
+            rows = source.execute(f'SELECT sequence,id,kind,payload FROM {table} WHERE session=? AND sequence>? ORDER BY sequence LIMIT 10000',
+                                  (session[0] if session else task['session'], after)).fetchall()
         with self.db:
             self.db.executemany('INSERT OR IGNORE INTO events VALUES (?,?,?,?,?)', [(task_id, *row) for row in rows])
 
@@ -253,12 +259,13 @@ class Tasks:
                 # unsafe in a threaded HTTP server, and shell execution is absent.
                 command = [sys.executable, str(Path(__file__).resolve()), '--worker', str(os.getpid()),
                            str(self.binary), 'run', '--state', str(self.state), '--project', task['project'],
-                           '--prompt-file', str(prompt), '--title', task['title'], '--codex', str(ROOT / 'utils/agenthub_codex.py'), '--offline']
+                           '--prompt-file', str(prompt), '--title', task['title'], '--codex', str(ROOT / 'utils/agenthub_codex.py'), '--offline', '--archive-task', task_id]
                 environment = dict(os.environ if self.environment is None else self.environment,
                                    ATHENA_AGENT_CODEX=self.codex, ATHENA_AGENT_RUN_PROFILE=json.dumps(task['run_profile']))
                 process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                            text=True, env=environment, start_new_session=True)
                 self.process = process
+                self.process_task = task_id
                 with self.db:
                     self.db.execute("UPDATE tasks SET state='running' WHERE id=?", (task_id,))
             with process.stdout:
@@ -286,18 +293,21 @@ class Tasks:
                     state, error = 'failed', 'Could not archive daemon events. The daemon queue is preserved.'
                 with self.db:
                     self.db.execute('UPDATE tasks SET state=?,finished_at=?,error=? WHERE id=?', (state, time.time(), error, task_id))
-                self.process = None
+                if self.process_task == task_id:
+                    self.process = None
+                    self.process_task = None
                 prompt.unlink(missing_ok=True)
 
     def stop(self, task_id):
         with self.guard:
             task = self.task(task_id)
             if task['state'] in ACTIVE:
+                process = self.process if self.process_task == task_id else None
                 with self.db:
-                    self.db.execute('UPDATE tasks SET state=? WHERE id=?', ('stopping' if self.process else 'cancelled', task_id))
-                if self.process is not None:
+                    self.db.execute('UPDATE tasks SET state=? WHERE id=?', ('stopping' if process else 'cancelled', task_id))
+                if process is not None:
                     try:
-                        self.process.terminate()
+                        process.terminate()
                     except ProcessLookupError:
                         pass
             return self.task(task_id)
@@ -351,7 +361,7 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
         self.connection.settimeout(3)
 
-    def reply(self, status, value, content_type='application/json; charset=utf-8', cookie=False):
+    def reply(self, status, value, content_type='application/json; charset=utf-8'):
         data = json.dumps(value, ensure_ascii=False).encode() if not isinstance(value, bytes) else value
         self.send_response(status)
         self.send_header('Content-Type', content_type)
@@ -360,20 +370,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
         self.send_header('Content-Security-Policy', "default-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'; frame-ancestors 'none'")
-        if cookie:
-            self.send_header('Set-Cookie', f'athena_control={self.server.token}; HttpOnly; SameSite=Strict; Path=/')
         self.end_headers()
         self.wfile.write(data)
 
     def authenticate(self):
-        cookie = SimpleCookie()
-        try:
-            cookie.load(self.headers.get('Cookie', ''))
-        except Exception:
-            raise Rejected(401, 'Open the access link printed by the local console') from None
-        value = cookie['athena_control'].value if 'athena_control' in cookie else ''
         bearer = self.headers.get('Authorization', '').removeprefix('Bearer ')
-        if not any(secrets.compare_digest(candidate, self.server.token) for candidate in (value, bearer)):
+        if not secrets.compare_digest(bearer, self.server.token):
             raise Rejected(401, 'Open the access link printed by the local console')
 
     def handle_request(self, post=False):
@@ -399,7 +401,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise Rejected(413, 'Request body exceeds 128 KiB')
                 body = json.loads(self.rfile.read(length))
             if post and url.path == '/api/local/connect':
-                return self.reply(200, {'connected': True}, cookie=True)
+                return self.reply(200, {'connected': True})
             if not post and url.path == '/api/local/config':
                 return self.reply(200, {'project_roots': [str(root) for root in self.server.tasks.roots],
                                         'provider': 'codex', 'sandbox': 'read-only'})

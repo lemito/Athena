@@ -92,11 +92,56 @@ class BrowserUI(unittest.TestCase):
         expect(self.page.locator('.task-row')).to_have_count(0)
 
     def test_console_requires_access_link_in_a_new_browser(self):
-        self.context.clear_cookies()
+        self.page.evaluate('sessionStorage.clear()')
         self.page.goto(self.fixture.origin)
         expect(self.page.locator('#access-panel')).to_be_visible()
         expect(self.page.locator('#composer-area')).to_be_hidden()
         expect(self.page.locator('#connection-label')).to_have_text('Нет соединения')
+
+    def test_unconfirmed_request_keeps_id_and_draft_across_reload(self):
+        sent = []
+        def lose_request(route):
+            sent.append(route.request.post_data_json)
+            route.abort()
+        self.page.route('**/api/local/tasks', lose_request)
+        self.page.locator('#prompt').fill('Retry exactly once')
+        self.page.locator('#start-task').click()
+        expect(self.page.locator('#notice')).to_contain_text('Текст задания сохранён')
+        self.page.unroute('**/api/local/tasks', lose_request)
+        self.page.reload()
+        expect(self.page.locator('#prompt')).to_have_value('Retry exactly once')
+        with self.page.expect_request(lambda request: request.method == 'POST' and request.url.endswith('/api/local/tasks')) as retried:
+            self.page.locator('#start-task').click()
+        self.assertEqual(retried.value.post_data_json, sent[0])
+        expect(self.page.locator('#task-state')).to_have_text('Завершена')
+        expect(self.page.locator('.task-row')).to_have_count(1)
+
+    def test_lost_creation_response_is_reconciled_with_history(self):
+        def lose_response(route):
+            route.fetch()
+            route.abort()
+        self.page.route('**/api/local/tasks', lose_response)
+        self.page.locator('#prompt').fill('Already accepted')
+        self.page.locator('#start-task').click()
+        expect(self.page.locator('#notice')).to_contain_text('Текст задания сохранён')
+        self.page.unroute('**/api/local/tasks', lose_response)
+        self.page.reload()
+        expect(self.page.locator('.task-row')).to_have_count(1)
+        expect(self.page.locator('#events')).to_contain_text('Already accepted')
+        self.assertIsNone(self.page.evaluate("sessionStorage.getItem('athena-pending-submission')"))
+
+    def test_skill_insertion_preserves_subproject(self):
+        project = self.fixture.project / 'subproject'
+        skill = project / '.agents/skills/local'
+        skill.mkdir(parents=True)
+        (skill / 'SKILL.md').write_text('---\nname: local\ndescription: Local skill\n---\n')
+        self.page.locator('#project').fill(str(project))
+        self.page.locator('[data-settings="skills"]').click()
+        self.page.get_by_role('button', name='Вставить $local').click()
+        expect(self.page.locator('#project')).to_have_value(str(project))
+        self.page.locator('#start-task').click()
+        expect(self.page.locator('#task-state')).to_have_text('Завершена')
+        self.assertEqual(self.fixture.server.tasks.rows()[0]['project'], str(project))
 
     def test_profiles_skills_and_mcp_controls(self):
         skill = self.fixture.project / '.agents/skills/review'

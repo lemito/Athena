@@ -32,12 +32,16 @@ class Server(ThreadingHTTPServer):
         self.drop_event = False
         self.drop_refresh = False
         self.drop_registration = False
+        self.drop_revocation = False
+        self.revoked_devices = set()
         self.refresh_calls = 0
         self.revoked = False
         self.requests = []
         self.unavailable = False
         self.drop_sequence = None
         self.event_attempts = []
+        self.event_entered = None
+        self.event_release = None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -88,6 +92,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(503, {})
         if self.path == '/api/v1/devices':
             device = body['id']
+            if device in server.revoked_devices:
+                return self.send(409, {'code': 'device_revoked'})
             if device in server.devices:
                 return self.send(200, {'id': device})
             server.devices[device] = 'c' * 64
@@ -96,7 +102,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.drop()
             return self.send(201, {'id': device, 'device_token': server.devices[device]})
         if self.command == 'DELETE':
-            server.devices.pop(self.path.rsplit('/', 1)[1], None)
+            device = self.path.rsplit('/', 1)[1]
+            server.devices.pop(device, None)
+            server.revoked_devices.add(device)
+            if server.drop_revocation:
+                server.drop_revocation = False
+                return self.drop()
             return self.send(204, {})
         if server.revoked:
             return self.send(403, {})
@@ -124,6 +135,9 @@ class Handler(BaseHTTPRequestHandler):
                 server.drop_event = False
                 server.drop_sequence = None
                 return self.drop()
+            if server.event_entered is not None:
+                server.event_entered.set()
+                server.event_release.wait(timeout=5)
             return self.send(200 if existing else 201, {'id': body['id'], 'sequence': body['sequence']})
         self.send(404, {})
 
@@ -174,6 +188,8 @@ if os.getenv('FIXTURE_SLOW'):
     time.sleep(60)
 emit({'type':'item.completed','item':{'type':'reasoning','text':'PRIVATE_REASONING_MARKER'}})
 emit({'type':'item.completed','item':{'type':'agent_message','text':'Result ' + os.getenv('FIXTURE_API_KEY', '') + ('Я' * 18000 if os.getenv('FIXTURE_LONG') else ''),'api_key':'sensitive-field-value'}})
+if os.getenv('FIXTURE_RECOVERED_ERROR'):
+    emit({'type':'error','message':'Reconnecting'})
 emit({'type':'turn.completed','usage':{'input_tokens':10,'output_tokens':5}})
 ''')
         self.codex.chmod(0o700)
@@ -286,6 +302,90 @@ emit({'type':'turn.completed','usage':{'input_tokens':10,'output_tokens':5}})
         with contextlib.closing(sqlite3.connect(self.state / 'state.sqlite3')) as connection:
             with connection:
                 yield connection
+
+    def test_cancel_during_first_ack_stops_before_next_event(self):
+        self.run_offline()
+        self.server.event_entered = threading.Event()
+        self.server.event_release = threading.Event()
+        process = subprocess.Popen([str(BINARY), 'sync', '--state', str(self.state)], env=self.env,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            self.assertTrue(self.server.event_entered.wait(timeout=5))
+            process.send_signal(signal.SIGTERM)
+            time.sleep(.05)  # let the process signal handler run before sending the ACK
+            self.server.event_release.set()
+            _, error = process.communicate(timeout=5)
+            self.assertEqual(process.returncode, 130, error)
+            self.assertEqual(len(self.server.event_attempts), 1)
+            self.assertGreater(json.loads(self.call('status').stdout)['pending_events'], 0)
+        finally:
+            self.server.event_release.set()
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+    def test_recovered_provider_error_is_success(self):
+        self.run_offline(env=dict(self.env, FIXTURE_RECOVERED_ERROR='1'))
+        self.assertEqual(json.loads(self.call('status').stdout)['sessions'][0]['state'], 'completed')
+
+    def test_redacted_title_limit_is_checked_before_create(self):
+        self.call('run', '--codex', str(self.codex), '--project', str(self.root),
+                  '--prompt-file', str(self.prompt), '--title', 'x' * 196 + 'abcd', '--offline',
+                  env=dict(self.env, FIXTURE_TOKEN='abcd'), expected=1)
+        self.assertEqual(json.loads(self.call('status').stdout)['sessions'], [])
+
+    def test_web_archive_survives_sync_without_polling_or_session_receipt(self):
+        task_id = 'a' * 32
+        self.call('run', '--codex', str(self.codex), '--project', str(self.root),
+                  '--prompt-file', str(self.prompt), '--title', 'Durable archive', '--offline',
+                  '--archive-task', task_id)
+        self.call('sync')
+        self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 0)
+        path = Path(__file__).resolve().parents[3] / 'utils/agenthub_web.py'
+        spec = importlib.util.spec_from_file_location('agenthub_web', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        tasks = module.Tasks(self.state, BINARY, [self.root], environment=self.env)
+        try:
+            with tasks.db:
+                tasks.db.execute('INSERT INTO tasks(id,title,project,state,created_at) VALUES (?,?,?,?,?)',
+                                 (task_id, 'Durable archive', str(self.root), 'interrupted', time.time()))
+            history = tasks.events(task_id, 0)['items']
+            self.assertEqual(history[1]['payload']['text'], self.prompt.read_text())
+            self.assertEqual(history[-1]['payload']['state'], 'completed')
+            self.assertTrue(tasks.task(task_id)['session'])
+        finally:
+            tasks.close()
+
+    def test_status_counts_missing_terminal(self):
+        self.run_offline()
+        with self.database() as db:
+            db.execute('DELETE FROM events')
+        self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 1)
+
+    def test_full_queue_does_not_block_earlier_terminal(self):
+        self.run_offline()
+        self.run_offline()
+        with self.database() as db:
+            sessions = [row[0] for row in db.execute('SELECT id FROM sessions ORDER BY rowid')]
+            db.execute('DELETE FROM events')
+            db.execute('UPDATE sessions SET next_sequence=1')
+            db.executemany('INSERT INTO events VALUES (?,?,?,?,?)',
+                           [(sessions[1], i + 1, f'{i:032x}', 'status', '{}') for i in range(10000)])
+            db.execute('UPDATE sessions SET next_sequence=10001 WHERE id=?', (sessions[1],))
+        self.call('sync')
+        self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 0)
+        self.assertEqual(self.server.events[(sessions[0], 1)]['payload']['state'], 'completed')
+
+    def test_registration_recovers_lost_revocation_response(self):
+        with self.database() as db:
+            db.execute("DELETE FROM config WHERE key IN ('device', 'device_token')")
+        self.server.drop_registration = True
+        self.call('register', '--name', 'Fixture', '--codex', str(self.codex), expected=1)
+        self.server.drop_revocation = True
+        self.call('register', '--name', 'Fixture', '--codex', str(self.codex), expected=1)
+        self.call('register', '--name', 'Fixture', '--codex', str(self.codex))
+        self.assertEqual(len(self.server.devices), 2)  # original device plus recovered registration
 
     def test_capture_offline_and_replay_lost_ack(self):
         self.run_offline()
@@ -540,7 +640,7 @@ emit({'type':'turn.completed','usage':{'input_tokens':10,'output_tokens':5}})
         record = self.root / 'started'
         self.run_offline(expected=1, env=dict(self.env, FIXTURE_RECORD=str(record)))
         self.assertFalse(record.exists(), 'provider was launched with a full offline queue')
-        self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 10000)
+        self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 10001)
 
     def test_web_console_launches_and_stops_real_daemon(self):
         path = Path(__file__).resolve().parents[3] / 'utils/agenthub_web.py'
@@ -588,7 +688,9 @@ emit({'type':'turn.completed','usage':{'input_tokens':10,'output_tokens':5}})
             self.assertNotIn(self.env['FIXTURE_API_KEY'], json.dumps(history))
             self.call('sync')
             self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 0)
-            self.assertEqual(request(f"tasks/{task['id']}/events")['items'], history)
+            synced = request(f"tasks/{task['id']}/events")['items']
+            self.assertEqual(synced[:-1], history)
+            self.assertEqual(synced[-1]['payload']['state'], 'completed')
             server.tasks.environment = dict(self.env, FIXTURE_SLOW='1')
             task = request('tasks', {'prompt': 'Wait for cancellation', 'project': str(self.root)})
             wait(task['id'], lambda row: bool(row['session']))

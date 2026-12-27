@@ -1,6 +1,8 @@
 'use strict';
 let hubAccess = '';
 let hubRefresh = null;
+let hubOwner = '';
+let hubGeneration = 0;
 let hubSession = '';
 let hubSequence = 0;
 let hubDevicesAfter = '';
@@ -12,20 +14,39 @@ async function hubRefreshAccess() {
   const refresh = async () => {
     const response = await fetch('/auth/refresh', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: '{}'});
     if (!response.ok) throw new Error('Sign in to Athena to view AgentHub.');
-    hubAccess = (await response.json()).access_token;
+    const data = await response.json();
+    if (!data.user?.id) throw new Error('Missing session owner.');
+    if (hubOwner && hubOwner !== data.user.id) {
+      ++hubGeneration;
+      hubAccess = ''; hubOwner = '';
+      hubSession = ''; hubSequence = 0; hubDevicesAfter = ''; hubSessionsAfter = '';
+      for (const id of ['hub-devices', 'hub-sessions', 'hub-events']) hubElement(id).replaceChildren();
+      hubElement('hub-history-title').textContent = '';
+      for (const id of ['hub-more-devices', 'hub-more-sessions', 'hub-more-events', 'hub-content']) hubElement(id).hidden = true;
+      hubElement('hub-login').hidden = false;
+      throw new Error('Account changed. Reload AgentHub to continue.');
+    }
+    hubOwner = data.user.id;
+    hubAccess = data.access_token;
   };
   hubRefresh = (navigator.locks ? navigator.locks.request('athena-session', refresh) : refresh()).finally(() => { hubRefresh = null; });
   return hubRefresh;
 }
 async function hubRequest(path, method = 'GET', retry = true) {
+  const generation = hubGeneration;
   if (!hubAccess) await hubRefreshAccess();
+  if (generation !== hubGeneration) throw new Error('Account changed. Reload AgentHub to continue.');
   const response = await fetch(path, {method, credentials: 'same-origin', headers: {Authorization: `Bearer ${hubAccess}`}});
+  if (generation !== hubGeneration) throw new Error('Account changed. Reload AgentHub to continue.');
   if (response.status === 401 && retry) {
     await hubRefreshAccess();
+    if (generation !== hubGeneration) throw new Error('Account changed. Reload AgentHub to continue.');
     return hubRequest(path, method, false);
   }
   if (!response.ok) throw new Error(response.status === 503 ? 'AgentHub is unavailable. Try again later.' : `Request failed (${response.status}).`);
-  return response.status === 204 ? null : response.json();
+  const result = response.status === 204 ? null : await response.json();
+  if (generation !== hubGeneration) throw new Error('Account changed. Reload AgentHub to continue.');
+  return result;
 }
 function hubButton(label, action) {
   const button = document.createElement('button');

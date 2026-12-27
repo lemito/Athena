@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import Mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -150,16 +151,16 @@ if prompt == 'WAIT':
         self.assertEqual(len(self.request('/api/local/tasks')[1]['items']), 1)
         self.assertEqual(self.request('/api/local/tasks', {**body, 'prompt': 'Changed'})[0], 409)
 
-    def test_cookie_bootstrap_and_invalid_host(self):
+    def test_bearer_bootstrap_does_not_issue_or_accept_cookies(self):
         request = Request(self.origin + '/api/local/connect', data=b'{}', headers={
             'Authorization': 'Bearer ' + self.server.token, 'Origin': self.origin, 'Content-Type': 'application/json'})
         with urlopen(request, timeout=4) as response:
-            cookie = response.headers['Set-Cookie']
-            self.assertIn('HttpOnly', cookie)
-            self.assertIn('SameSite=Strict', cookie)
-        request = Request(self.origin + '/api/local/config', headers={'Cookie': cookie.split(';')[0]})
-        with urlopen(request, timeout=4) as response:
-            self.assertEqual(response.status, 200)
+            self.assertIsNone(response.headers.get('Set-Cookie'))
+        request = Request(self.origin + '/api/local/config', headers={'Cookie': 'athena_control=' + self.server.token})
+        with self.assertRaises(HTTPError) as error:
+            urlopen(request, timeout=4)
+        with error.exception:
+            self.assertEqual(error.exception.code, 401)
         request.add_header('Host', 'unrelated.example')
         with self.assertRaises(HTTPError) as error:
             urlopen(request, timeout=4)
@@ -193,6 +194,31 @@ if prompt == 'WAIT':
         self.assertFalse(any(row['id'] == profile['id'] for row in self.request('/api/local/profiles')[1]['items']))
         self.assertEqual(self.request('/api/local/tasks', body)[1]['run_profile']['model'], 'fixture-model')
         self.assertEqual(self.request('/api/local/profiles/' + '0' * 32 + '/delete', {'version': 1})[0], 400)
+
+    def test_cancelled_worker_does_not_clear_new_tasks_process(self):
+        tasks = self.server.tasks
+        old_id, new_id = '1' * 32, '2' * 32
+        prompt = tasks.directory / (old_id + '.prompt')
+        prompt.write_text('Cancelled before launch')
+        with tasks.guard, tasks.db:
+            for task_id, state in [(old_id, 'cancelled'), (new_id, 'running')]:
+                tasks.db.execute('INSERT INTO tasks(id,title,project,state,created_at) VALUES (?,?,?,?,?)',
+                                 (task_id, 'Race fixture', str(self.project), state, time.time()))
+            process = Mock()
+            tasks.process, tasks.process_task = process, new_id
+        tasks.execute(old_id, prompt)
+        self.assertIs(tasks.process, process)
+        self.assertEqual(tasks.stop(new_id)['state'], 'stopping')
+        process.terminate.assert_called_once()
+        with tasks.guard, tasks.db:
+            tasks.db.execute("UPDATE tasks SET state='cancelled' WHERE id=?", (new_id,))
+            tasks.process = tasks.process_task = None
+
+    def test_deleted_profile_cannot_be_recreated_by_stale_edit(self):
+        _, profile = self.request('/api/local/profiles', {'name': 'Temporary'})
+        self.assertEqual(self.request('/api/local/profiles/' + profile['id'] + '/delete', {'version': profile['version']})[0], 200)
+        self.assertEqual(self.request('/api/local/profiles', profile)[0], 409)
+        self.assertFalse(any(row['id'] == profile['id'] for row in self.request('/api/local/profiles')[1]['items']))
 
     def test_catalog_exposes_metadata_without_mcp_credentials(self):
         skill = self.project / '.agents/skills/review'
