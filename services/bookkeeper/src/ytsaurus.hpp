@@ -24,14 +24,17 @@ class Ytsaurus final {
            std::string token, std::string table);
   Json Call(std::string_view command, Json params, const Json* rows = nullptr,
             bool write = false) const;
-  Json Lookup(std::string_view owner, std::string_view id, std::string_view tx = {}) const;
+  Json Lookup(std::string_view owner, std::string_view id,
+              std::string_view tx = {}) const;
   Json Page(std::string_view owner, std::string_view after, int limit) const;
   void Put(Json row, std::string_view tx = {}) const;
-  void Delete(std::string_view owner, std::string_view id, std::string_view tx) const;
+  void Delete(std::string_view owner, std::string_view id,
+              std::string_view tx) const;
   std::string Begin() const;
   void Commit(std::string_view tx) const;
   void Abort(std::string_view tx) const;
   void Ready() const;
+
  private:
   userver::clients::http::Client& http_;
   std::string proxy_, token_, table_;
@@ -39,15 +42,19 @@ class Ytsaurus final {
 
 class Transaction final {
  public:
-  explicit Transaction(const Ytsaurus& client) : client_(client), id_(client.Begin()) {}
+  explicit Transaction(const Ytsaurus& client)
+      : client_(client), id_(client.Begin()) {}
   ~Transaction();
   Transaction(const Transaction&) = delete;
   Transaction& operator=(const Transaction&) = delete;
-  const std::string& Id() const { return id_; }
+  const std::string& Id() const {
+    return id_;
+  }
   void Commit();
+
  private:
   const Ytsaurus& client_;
   std::string id_;
   bool committed_{false};
 };
-}
+}  // namespace bookkeeper

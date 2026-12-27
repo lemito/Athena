@@ -1,3 +1,9 @@
 BasedOnStyle: google
 DerivePointerAlignment: false
 IncludeBlocks: Preserve
+ColumnLimit: 80
+InsertBraces: true
+AllowShortBlocksOnASingleLine: Never
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false

@@ -4,12 +4,15 @@
 namespace gateway {
 class NotesProxy final : public userver::server::handlers::HttpHandlerBase {
  public:
-  NotesProxy(const userver::components::ComponentConfig&, const userver::components::ComponentContext&);
+  NotesProxy(const userver::components::ComponentConfig&,
+             const userver::components::ComponentContext&);
   static userver::yaml_config::Schema GetStaticConfigSchema();
-  std::string HandleRequestThrow(const userver::server::http::HttpRequest&,
+  std::string HandleRequestThrow(
+      const userver::server::http::HttpRequest&,
       userver::server::request::RequestContext&) const override;
+
  private:
   userver::clients::http::Client& http_;
   std::string url_;
 };
-}
+}  // namespace gateway

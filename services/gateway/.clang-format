@@ -1,3 +1,1 @@
-BasedOnStyle: google
-DerivePointerAlignment: false
-IncludeBlocks: Preserve
+BasedOnStyle: InheritParentConfig
