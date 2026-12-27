@@ -47,11 +47,11 @@ async function fetch(path) {
     return {ok: false, status: 401};
   }
   cookie = ++validRefresh;
-  return {ok: true, status: 200, json: async () => ({access_token: `access-${cookie}`})};
+  return {ok: true, status: 200, json: async () => ({user: {id: 'owner'}, access_token: `access-${cookie}`})};
 }
 function tab() {
   const element = {
-    addEventListener() {}, replaceChildren() {}, append() {},
+    addEventListener() {}, children: [], replaceChildren() { this.children = []; }, append(...nodes) { this.children.push(...nodes); }, setAttribute() {},
   };
   const context = vm.createContext({
     navigator: useLocks ? {locks} : {},
@@ -229,8 +229,8 @@ const vm = require('node:vm');
 const elements = new Map();
 function element(id) {
   if (!elements.has(id)) elements.set(id, {value: '', listeners: {},
-    addEventListener(name, fn) { this.listeners[name] = fn; },
-    replaceChildren() {}, append() {},
+    addEventListener(name, fn) { this.listeners[name] = fn; }, setAttribute() {},
+    children: [], replaceChildren() { this.children = []; }, append(...nodes) { this.children.push(...nodes); }, setAttribute() {},
   });
   return elements.get(id);
 }
@@ -281,7 +281,7 @@ const elements = new Map();
 function make(tag) { return {tag, value:'', textContent:'', children:[], listeners:{},
   append(...nodes) { this.children.push(...nodes); },
   replaceChildren() { this.children = []; },
-  addEventListener(name, fn) { this.listeners[name] = fn; },
+  addEventListener(name, fn) { this.listeners[name] = fn; }, setAttribute() {},
 }; }
 function element(id) { if (!elements.has(id)) elements.set(id, make(id)); return elements.get(id); }
 const context = vm.createContext({navigator:{}, URL, URLSearchParams, TextEncoder,
@@ -312,6 +312,74 @@ vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
   assert.throws(()=>vm.runInContext("parseNoteImport('{bad','note.json')",context));
   assert.throws(()=>vm.runInContext("parseNoteImport('{\"notes\":[]}', 'note.json')",context));
   assert.throws(()=>vm.runInContext("validateImportedNote({title:'x',body:'x'.repeat(65537),tags:[]})",context));
+  context.sessionStorage = {data: new Map(),
+    getItem(key) { return this.data.get(key) || null; },
+    setItem(key,value) { this.data.set(key,value); }, removeItem(key) { this.data.delete(key); }};
+  vm.runInContext(`owner='alice'; showNote({id:'abc',title:'Saved',body:'Text',tags:['a,b','two words'],version:3});
+    noteDirty=true; storeDraft(); showNote(null); restoreDraft();`,context);
+  assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(draftContent().tags)',context)),['a,b','two words']);
+  assert.equal(element('note-body').value,'Text');
+  vm.runInContext(`setAccount(false); owner='bob'; restoreDraft();`,context);
+  assert.equal(element('note-body').value,'');
+  vm.runInContext(`owner='alice'; restoreDraft();`,context);
+  assert.equal(element('note-body').value,'Text');
+  const originalRequest = vm.runInContext('request',context);
+  for (const status of [429, 500, 503]) {
+    context.fetch=async path=>path==='/auth/refresh' ? {status,ok:false} : {status:401,ok:false};
+    await assert.rejects(vm.runInContext("request('/notes',{method:'POST',body:'private'})",context));
+    assert.equal(vm.runInContext('owner',context),'alice');
+  }
+  context.fetch=async path=> {
+    if (path==='/auth/refresh') throw new Error('network unavailable');
+    return {status:401,ok:false};
+  };
+  await assert.rejects(vm.runInContext("request('/notes',{method:'POST',body:'private'})",context),/network/);
+  assert.equal(vm.runInContext('owner',context),'alice');
+  let sends=0;
+  context.fetch=async path=> {
+    if(path==='/auth/refresh') return {ok:true,status:200,json:async()=>({user:{id:'bob'},access_token:'bob-token'})};
+    ++sends; return {status:401,ok:false};
+  };
+  await assert.rejects(vm.runInContext("request('/notes',{method:'POST',body:'private'})",context),/Account changed/);
+  assert.equal(sends,1);
+  assert.equal(element('note-body').value,'');
+  vm.runInContext(`owner='alice'; restoreDraft();`,context);
+  let complete;
+  context.pending=new Promise(resolve=>{complete=resolve;});
+  vm.runInContext(`request=async()=>pending;`,context);
+  element('note-editor').listeners.submit({preventDefault(){},submitter:element('save')});
+  element('note-body').value='New edits';
+  element('note-editor').listeners.input();
+  complete({json:async()=>({id:'abc',title:'Saved',body:'Text',tags:['a,b','two words'],version:4})});
+  await new Promise(setImmediate);
+  assert.equal(element('note-body').value,'New edits');
+  assert.equal(vm.runInContext('noteDirty',context),true);
+  vm.runInContext('showNote(null); restoreDraft();',context);
+  assert.equal(element('note-body').value,'New edits');
+  let compareComplete;
+  context.pending=new Promise(resolve=>{compareComplete=resolve;});
+  vm.runInContext(`showNote({id:'abc',title:'Saved',body:'Old',tags:[],version:4}); request=async()=>pending;`,context);
+  element('compare-note').listeners.click();
+  vm.runInContext('showNote(null)',context);
+  compareComplete({json:async()=>({id:'abc',title:'Late',body:'Old',tags:[],version:5})});
+  await new Promise(setImmediate);
+  assert.equal(element('server-note').textContent,'');
+  assert.equal(element('note-body').value,'');
+  const pages=[];
+  context.getPage=()=>new Promise(resolve=>pages.push(resolve));
+  vm.runInContext('request=async()=>({json:getPage})',context);
+  const first=vm.runInContext('loadNotes()',context);
+  const second=vm.runInContext('loadNotes()',context);
+  await new Promise(setImmediate);
+  pages[1]({notes:[{id:'new',title:'New result'}],cursor:null});
+  await second;
+  pages[0]({notes:[{id:'old',title:'Old result'}],cursor:null});
+  await first;
+  assert.equal(element('note-list').children.length,1);
+  assert.equal(element('note-list').children[0].children[0].textContent,'New result');
+  context.sessionStorage.setItem=()=>{throw new Error('storage disabled');};
+  vm.runInContext(`$('note-body').value='Memory draft'; noteDirty=true; storeDraft(); showNote(null); restoreDraft();`,context);
+  assert.equal(element('note-body').value,'Memory draft');
   context.md='# Imported\nText';
   assert.equal(vm.runInContext("parseNoteImport(md,'note.md').notes[0].title",context),'Imported');
 })().catch(e=>{console.error(e);process.exitCode=1;});

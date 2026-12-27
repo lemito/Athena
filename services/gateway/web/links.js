@@ -5,6 +5,54 @@ let accessToken = '';
 let nextCursor;
 let refreshRequest;
 let accountMode = 'login';
+let owner = null;
+let sessionId = 0;
+let editorId = 0;
+let revision = 0;
+const generations = {};
+const memoryDrafts = new Map();
+function checkpoint() {
+  const session = sessionId;
+  return () => { if (session !== sessionId) throw new Error('Session changed. Sign in again.'); };
+}
+function latest(name) {
+  const check = checkpoint();
+  const generation = generations[name] = (generations[name] || 0) + 1;
+  return () => { check(); return generations[name] === generation; };
+}
+function editorCheckpoint() {
+  const check = checkpoint(), editor = editorId, rev = revision;
+  return () => { check(); return editor === editorId && rev === revision; };
+}
+function draftKey() { return owner && `athena-draft-v1:${owner}`; }
+function storeDraft(clear = false) {
+  const key = draftKey();
+  if (!key) return;
+  const draft = clear ? null : {schema: 1, note: activeNote, content: draftContent()};
+  if (draft) memoryDrafts.set(key, draft); else memoryDrafts.delete(key);
+  try {
+    if (draft) sessionStorage.setItem(key, JSON.stringify(draft)); else sessionStorage.removeItem(key);
+  } catch { notify('Draft storage unavailable. Keep this tab open to preserve your draft.'); }
+}
+function restoreDraft() {
+  const key = draftKey();
+  let draft = memoryDrafts.get(key);
+  try { draft = draft || JSON.parse(sessionStorage.getItem(key)); } catch {}
+  if (!draft || draft.schema !== 1) return;
+  showNote({...draft.content, ...(draft.note || {}), ...draft.content});
+  activeNote = draft.note;
+  noteDirty = true;
+  $('note-state').textContent = 'Restored unsaved draft';
+}
+function acceptSession(data) {
+  if (!data.user || !data.user.id) throw new Error('Missing session owner.');
+  if (owner && owner !== data.user.id) {
+    setAccount(false);
+    throw new Error('Account changed. Sign in again. Your draft is preserved.');
+  }
+  owner = data.user.id;
+  accessToken = data.access_token;
+}
 
 const errors = {
   400: 'Check the values you entered.',
@@ -33,10 +81,24 @@ function setAccount(signedIn) {
   $('links').hidden = !signedIn;
   $('notes').hidden = !signedIn;
   $('logout').hidden = !signedIn;
-  if (signedIn) loadNotes().catch(() => { $('note-state').textContent = 'Notes unavailable. Try Find notes again.'; });
+  if (signedIn) { restoreDraft(); }
+  if (signedIn) {
+    const session = sessionId, editor = editorId, rev = revision;
+    loadNotes().catch(() => {
+      if (session === sessionId && editor === editorId && rev === revision)
+        $('note-state').textContent = 'Notes unavailable. Try Find notes again.';
+    });
+  }
   if (!signedIn) {
+    if (noteDirty) storeDraft();
+    ++sessionId;
+    owner = null;
     accessToken = '';
     showNote(null);
+    $('notes-query').value = '';
+    $('notes-filter-tag').value = '';
+    noteFilter = {query: '', tag: ''};
+    notesCursor = nextCursor = undefined;
     $('note-list').replaceChildren();
     $('link-list').replaceChildren();
     $('analytics').hidden = true;
@@ -48,10 +110,18 @@ function setAccount(signedIn) {
 
 async function refreshSession() {
   if (!refreshRequest) {
+    const check = checkpoint();
     refreshRequest = (async () => {
       const response = await jsonRequest('/auth/refresh', {});
-      if (!response.ok) return false;
-      accessToken = (await response.json()).access_token;
+      check();
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) { setAccount(false); return false; }
+        throw new Error(errors[response.status] || 'Session refresh temporarily unavailable. Try again.');
+      }
+      check();
+      const data = await response.json();
+      check();
+      acceptSession(data);
       return true;
     })().finally(() => { refreshRequest = undefined; });
   }
@@ -59,18 +129,23 @@ async function refreshSession() {
 }
 
 async function request(path, options = {}) {
-  const send = () => fetch(path, {
+  const check = checkpoint();
+  const send = () => { check(); return fetch(path, {
     ...options,
     headers: {...options.headers, Authorization: `Bearer ${accessToken}`},
-  });
+  }); };
   let response = await send();
+  check();
   if (response.status === 401 && await refreshSession()) response = await send();
+  check();
   if (response.status === 401) setAccount(false);
   if (!response.ok) {
     const error = new Error(errors[response.status] || 'The request failed.');
     error.status = response.status;
     throw error;
   }
+  const readJson = response.json.bind(response);
+  response.json = async () => { const data = await readJson(); check(); return data; };
   return response;
 }
 
@@ -79,12 +154,13 @@ function notify(message) {
 }
 
 async function action(button, callback) {
+  const session = sessionId;
   button.disabled = true;
   notify('');
   try {
     await callback();
   } catch (error) {
-    notify(error.message || 'Check your connection and try again.');
+    if (session === sessionId) notify(error.message || 'Check your connection and try again.');
   } finally {
     button.disabled = false;
   }
@@ -141,6 +217,7 @@ function renderLink(link) {
 }
 
 async function loadAnalytics(code, days) {
+  const current = latest('loadAnalytics');
   $('analytics').hidden = false;
   $('analytics-title').textContent = `Statistics: ${code}`;
   $('analytics-days').replaceChildren();
@@ -157,6 +234,7 @@ async function loadAnalytics(code, days) {
   try {
     const response = await request(`/links/${encodeURIComponent(code)}/analytics?${period}`);
     const report = await response.json();
+    if (!current()) return;
     $('analytics-summary').textContent = `${report.total.toLocaleString()} transitions over ${days} UTC days.`;
     $('analytics-coverage').textContent = `Available history starts at ${report.coverage_start}. Counts may be delayed.`;
     const maximum = Math.max(1, ...report.days.map(day => day.clicks));
@@ -175,16 +253,19 @@ async function loadAnalytics(code, days) {
       $('analytics-days').append(row);
     }
   } catch (error) {
+    if (!current()) return;
     $('analytics-summary').textContent = 'Statistics temporarily unavailable. Try again later.';
     throw error;
   }
 }
 
 async function loadLinks(after) {
+  const current = latest('loadLinks');
   const query = new URLSearchParams({limit: '25'});
   if (after) query.set('after', after);
   const response = await request(`/links?${query}`);
   const page = await response.json();
+  if (!current()) return;
   if (!after) $('link-list').replaceChildren();
   if (!after && page.links.length === 0) {
     const empty = document.createElement('li');
@@ -228,7 +309,7 @@ $('credentials').addEventListener('submit', (event) => {
       }
       throw new Error(response.status === 401 ? 'Check your email and password.' : errors[response.status]);
     }
-    accessToken = (await response.json()).access_token;
+    acceptSession(await response.json());
     form.reset();
     $('invite-field').hidden = true;
     $('invite-code').required = false;
@@ -264,7 +345,7 @@ $('logout').addEventListener('click', () => action($('logout'), async () => {
 }));
 $('reload').addEventListener('click', () => action($('reload'), () => loadLinks()));
 $('more').addEventListener('click', () => action($('more'), () => loadLinks(nextCursor)));
-$('close-analytics').addEventListener('click', () => { $('analytics').hidden = true; });
+$('close-analytics').addEventListener('click', () => { generations.loadAnalytics = (generations.loadAnalytics || 0) + 1; $('analytics').hidden = true; });
 
 (async () => {
   try {
@@ -284,16 +365,27 @@ let serverNote = null;
 let noteFilter = {query: '', tag: ''};
 function draftContent() {
   return {title: $('note-title').value, body: $('note-body').value,
-    tags: $('note-tags').value.split(',').map(tag => tag.trim()).filter(Boolean)};
+    tags: [...$('note-tag-items').children].map(input => input.value).filter(Boolean).concat($('note-tags').value ? [$('note-tags').value] : [])};
 }
 function leaveNote() {
-  return !noteDirty || confirm('Discard unsaved note changes?');
+  if (!noteDirty) return true;
+  if (!confirm('Discard unsaved note changes?')) return false;
+  storeDraft(true);
+  noteDirty = false;
+  return true;
 }
 function showNote(note) {
+  ++editorId; ++revision;
   activeNote = note;
   $('note-title').value = note ? note.title : '';
   $('note-body').value = note ? note.body : '';
-  $('note-tags').value = note ? note.tags.join(', ') : '';
+  $('note-tags').value = '';
+  $('note-tag-items').replaceChildren();
+  for (const tag of note ? note.tags : []) {
+    const input = document.createElement('input'); input.value = tag;
+    input.setAttribute('aria-label', 'Edit tag, clear to remove');
+    $('note-tag-items').append(input);
+  }
   noteDirty = false;
   $('note-state').textContent = note ? `Saved version ${note.version}` : 'New note';
   $('delete-note').hidden = !note;
@@ -303,12 +395,14 @@ function showNote(note) {
   updateNotePreview();
 }
 async function loadNotes(cursor) {
+  const current = latest('loadNotes');
   const filter = {...noteFilter, limit: 20};
   if (cursor) filter.cursor = cursor;
   const response = filter.query ? await request('/notes/search', {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(filter),
   }) : await request(`/notes?${new URLSearchParams({tag: filter.tag, limit: '20', ...(cursor ? {cursor} : {})})}`);
   const page = await response.json();
+  if (!current()) return;
   if (!cursor) $('note-list').replaceChildren();
   for (const note of page.notes) {
     const row = document.createElement('li');
@@ -316,8 +410,12 @@ async function loadNotes(cursor) {
     button.type = 'button'; button.textContent = note.title || '(Untitled)';
     button.addEventListener('click', () => action(button, async () => {
       if (!leaveNote()) return;
+      const editorCurrent = editorCheckpoint();
+      const opening = latest('openNote');
+      const current = () => opening() && editorCurrent();
       const opened = await request(`/notes/${encodeURIComponent(note.id)}`);
-      showNote(await opened.json());
+      const data = await opened.json();
+      if (current()) showNote(data);
     }));
     row.append(button); $('note-list').append(row);
   }
@@ -332,12 +430,15 @@ $('find-notes').addEventListener('submit', event => {
 });
 $('notes-more').addEventListener('click', () => action($('notes-more'), () => loadNotes(notesCursor)));
 $('note-editor').addEventListener('input', () => {
-  noteDirty = true; $('note-state').textContent = 'Unsaved changes';
+  ++revision;
+  noteDirty = true; storeDraft(); $('note-state').textContent = 'Unsaved changes';
   updateNotePreview();
 });
 $('note-editor').addEventListener('submit', event => {
   event.preventDefault();
   action(event.submitter, async () => {
+    const current = editorCheckpoint();
+    const editor = editorId;
     const draft = draftContent();
     if (new TextEncoder().encode(draft.body).length > 65536) throw new Error('Note text exceeds 64 KiB.');
     const selected = activeNote;
@@ -347,12 +448,13 @@ $('note-editor').addEventListener('submit', event => {
         body: JSON.stringify({...draft, ...(selected ? {version: selected.version} : {})}),
       });
       const saved = await response.json();
-      if (activeNote === selected) {
-        if (JSON.stringify(draftContent()) === JSON.stringify(draft)) showNote(saved);
-        else activeNote = saved;
+      if (editorId === editor && activeNote === selected) {
+        if (current()) { storeDraft(true); showNote(saved); }
+        else { activeNote = saved; storeDraft(); }
       }
-      await loadNotes();
+      await loadNotes().catch(() => notify('Note saved. List unavailable, try Find notes again.'));
     } catch (error) {
+      if (!current()) throw error;
       if (error.status === 409) {
         $('note-conflict').hidden = false;
         throw new Error('Another tab changed this note. Your draft is preserved.');
@@ -364,8 +466,11 @@ $('note-editor').addEventListener('submit', event => {
 });
 $('compare-note').addEventListener('click', () => action($('compare-note'), async () => {
   if (!activeNote) return;
+  const current = editorCheckpoint();
   const response = await request(`/notes/${encodeURIComponent(activeNote.id)}`);
-  serverNote = await response.json();
+  const data = await response.json();
+  if (!current()) return;
+  serverNote = data;
   $('server-note').textContent = `Version ${serverNote.version}\n${serverNote.title}\n${serverNote.body}\n${serverNote.tags.join(', ')}`;
 }));
 $('use-server-note').addEventListener('click', () => {
@@ -373,10 +478,13 @@ $('use-server-note').addEventListener('click', () => {
 });
 $('delete-note').addEventListener('click', () => action($('delete-note'), async () => {
   if (!activeNote || !confirm('Delete this note and discard its draft?')) return;
+  const current = editorCheckpoint();
   try {
     await request(`/notes/${encodeURIComponent(activeNote.id)}?version=${activeNote.version}`, {method: 'DELETE'});
-    showNote(null); await loadNotes();
+    if (current()) { storeDraft(true); showNote(null); }
+    await loadNotes();
   } catch (error) {
+    if (!current()) throw error;
     if (error.status === 409) {
       $('note-conflict').hidden = false;
       throw new Error('The note changed. Your draft is preserved; compare before deleting.');
@@ -481,6 +589,7 @@ $('export-note-md').addEventListener('click', () => action($('export-note-md'), 
   downloadNoteFile('athena-note.md', metadata + draft.body, 'text/markdown;charset=utf-8');
 }));
 $('export-notes').addEventListener('click', () => action($('export-notes'), async () => {
+  const check = checkpoint();
   const notes = []; let cursor; let bytes = 0;
   do {
     const query = new URLSearchParams({limit: '50', ...(cursor ? {cursor} : {})});
@@ -492,16 +601,21 @@ $('export-notes').addEventListener('click', () => action($('export-notes'), asyn
     }
     cursor = page.cursor;
   } while (cursor);
+  check();
   downloadNoteFile('athena-notes.json', JSON.stringify({format: 'athena-notes', version: 1, notes}, null, 2), 'application/json');
 }));
 $('import-notes').addEventListener('change', () => action($('import-notes'), async () => {
+  const check = checkpoint();
+  const current = editorCheckpoint();
   const file = $('import-notes').files[0]; if (!file) return;
   if (file.size > noteFileLimit) throw new Error('Import exceeds 8 MiB.');
   const text = new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer());
+  check();
   const imported = parseNoteImport(text, file.name);
   if (imported.markdown) {
-    if (!leaveNote()) return;
+    if (!current() || !leaveNote()) return;
     showNote({...imported.notes[0], version: 0}); activeNote = null; noteDirty = true;
+    storeDraft();
     $('delete-note').hidden = true; $('note-state').textContent = 'Imported draft — save to keep it';
     return;
   }
@@ -509,6 +623,7 @@ $('import-notes').addEventListener('change', () => action($('import-notes'), asy
   let saved = 0;
   try {
     for (const note of imported.notes) {
+      check();
       await request('/notes', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(note)});
       ++saved; notify(`Imported ${saved} of ${imported.notes.length} notes.`);
     }

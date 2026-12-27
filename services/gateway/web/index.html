@@ -67,7 +67,7 @@
       <form id="note-editor">
         <label>Title <input id="note-title" maxlength="200"></label>
         <label>Markdown <textarea id="note-body" rows="12"></textarea></label>
-        <label>Tags (comma separated, up to 10) <input id="note-tags"></label>
+        <div id="note-tag-items"></div><label>Add tag (up to 10, commas and spaces allowed) <input id="note-tags"></label>
         <p id="note-state" role="status">New note</p>
         <button type="submit" id="save-note">Save note</button>
         <button type="button" id="delete-note" hidden>Delete note</button>
