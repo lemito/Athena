@@ -1,0 +1,333 @@
+"""Local CLI acceptance with an HTTP protocol fixture and a deterministic Codex process."""
+import json
+import contextlib
+import os
+from pathlib import Path
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+BINARY = Path(sys.argv.pop(1)).resolve()
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    def __init__(self):
+        super().__init__(('127.0.0.1', 0), Handler)
+        self.access = 'access-' + 'a' * 40
+        self.refresh = 'refresh-' + 'b' * 40
+        self.devices = {}
+        self.sessions = {}
+        self.events = {}
+        self.drop_event = False
+        self.drop_refresh = False
+        self.drop_registration = False
+        self.refresh_calls = 0
+        self.revoked = False
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def drop(self):
+        self.connection.shutdown(socket.SHUT_RDWR)
+        self.connection.close()
+
+    def do_DELETE(self):
+        self.do_POST()
+
+    def do_POST(self):
+        length = int(self.headers.get('Content-Length', 0))
+        body = json.loads(self.rfile.read(length) or b'{}')
+        server = self.server
+        if self.path == '/auth/login':
+            return self.send(200, {'access_token': server.access, 'refresh_token': server.refresh, 'user': {'id': 'owner'}})
+        if self.path == '/auth/refresh':
+            server.refresh_calls += 1
+            if body['refresh_token'] != server.refresh:
+                return self.send(401, {})
+            server.refresh += '-rotated'
+            if server.drop_refresh:
+                server.drop_refresh = False
+                return self.drop()
+            return self.send(200, {'access_token': server.access, 'refresh_token': server.refresh, 'user': {'id': 'owner'}})
+        if self.headers.get('Authorization') != 'Bearer ' + server.access:
+            return self.send(401, {})
+        if self.path == '/api/v1/devices':
+            device = body['id']
+            if device in server.devices:
+                return self.send(200, {'id': device})
+            server.devices[device] = 'c' * 64
+            if server.drop_registration:
+                server.drop_registration = False
+                return self.drop()
+            return self.send(201, {'id': device, 'device_token': server.devices[device]})
+        if self.command == 'DELETE':
+            server.devices.pop(self.path.rsplit('/', 1)[1], None)
+            return self.send(204, {})
+        if server.revoked:
+            return self.send(403, {})
+        if self.path == '/api/v1/sessions':
+            if self.headers.get('X-Device-Token') != server.devices.get(body['device_id']):
+                return self.send(403, {})
+            existing = body['id'] in server.sessions
+            server.sessions[body['id']] = body
+            return self.send(200 if existing else 201, {'id': body['id']})
+        if self.path.endswith('/events'):
+            session = self.path.split('/')[-2]
+            if self.headers.get('X-Device-Token') != server.devices.get(server.sessions[session]['device_id']):
+                return self.send(403, {})
+            key = (session, body['sequence'])
+            existing = server.events.get(key)
+            if existing is not None and existing != body:
+                return self.send(409, {})
+            if existing is None:
+                last = max((sequence for owner, sequence in server.events if owner == session), default=0)
+                if body['sequence'] != last + 1:
+                    return self.send(409, {})
+                server.events[key] = body
+            if server.drop_event:
+                server.drop_event = False
+                return self.drop()
+            return self.send(200 if existing else 201, {'id': body['id'], 'sequence': body['sequence']})
+        self.send(404, {})
+
+
+class Agentd(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='athena-agentd-')
+        self.root = Path(self.temp.name)
+        self.state = self.root / 'state'
+        self.codex = self.root / 'codex-fixture'
+        self.codex.write_text('#!' + sys.executable + '\n' + '''
+import json, os, sys, time
+if '--version' in sys.argv:
+    print(os.getenv('FIXTURE_VERSION', 'codex-cli 0.180.0'))
+    raise SystemExit(0)
+assert sys.argv[1:] == ['exec', '--json', '--color', 'never', '--sandbox', 'read-only', '--no-subagents', '--cd', os.environ['FIXTURE_PROJECT'], '-']
+if os.getenv('FIXTURE_RECORD'):
+    open(os.environ['FIXTURE_RECORD'], 'w').write('started')
+if os.getenv('FIXTURE_NO_READ'):
+    time.sleep(60)
+prompt = sys.stdin.read()
+def emit(value):
+    print(json.dumps(value, ensure_ascii=False), flush=True)
+emit({'type':'thread.started','thread_id':'fixture-thread'})
+if os.getenv('FIXTURE_SLOW'):
+    time.sleep(60)
+emit({'type':'item.completed','item':{'type':'reasoning','text':'PRIVATE_REASONING_MARKER'}})
+emit({'type':'item.completed','item':{'type':'agent_message','text':'Result ' + os.getenv('FIXTURE_API_KEY', '') + ('Я' * 18000 if os.getenv('FIXTURE_LONG') else ''),'api_key':'sensitive-field-value'}})
+emit({'type':'turn.completed','usage':{'input_tokens':10,'output_tokens':5}})
+''')
+        self.codex.chmod(0o700)
+        self.prompt = self.root / 'prompt.txt'
+        self.prompt.write_text('Summarize this test fixture')
+        self.server = Server()
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.env = dict(os.environ, FIXTURE_PROJECT=str(self.root), FIXTURE_API_KEY='fixture-sensitive-credential')
+        self.call('login', '--server', f'http://127.0.0.1:{self.server.server_port}', '--email', 'test@example.com', stdin='password\n')
+        self.call('register', '--name', 'Linux fixture', '--codex', str(self.codex))
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=3)
+        self.temp.cleanup()
+
+    def call(self, command, *args, expected=0, stdin=None, env=None):
+        result = subprocess.run([str(BINARY), command, '--state', str(self.state), *args], input=stdin,
+                                env=env or self.env, text=True, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, expected, result.stderr)
+        self.assertNotIn(self.env['FIXTURE_API_KEY'], result.stdout + result.stderr)
+        return result
+
+    def run_offline(self, **kwargs):
+        return self.call('run', '--codex', str(self.codex), '--project', str(self.root),
+                         '--prompt-file', str(self.prompt), '--title', 'Fixture session', '--offline', **kwargs)
+
+    @contextlib.contextmanager
+    def database(self):
+        with contextlib.closing(sqlite3.connect(self.state / 'state.sqlite3')) as connection:
+            with connection:
+                yield connection
+
+    def test_capture_offline_and_replay_lost_ack(self):
+        self.run_offline()
+        pending = json.loads(self.call('status').stdout)['pending_events']
+        self.assertGreater(pending, 0)
+        with self.database() as db:
+            raw = ' '.join(row[0] for row in db.execute('SELECT payload FROM events'))
+        self.assertNotIn('PRIVATE_REASONING_MARKER', raw)
+        self.assertNotIn('fixture-sensitive-credential', raw)
+        self.assertNotIn('sensitive-field-value', raw)
+        self.server.drop_event = True
+        self.call('sync', expected=1)
+        self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], pending)
+        self.call('sync')
+        self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 0)
+        before = dict(self.server.events)
+        self.call('sync')
+        self.assertEqual(self.server.events, before)
+        sequences = sorted(sequence for _, sequence in self.server.events)
+        self.assertEqual(sequences, list(range(1, len(sequences) + 1)))
+        self.assertEqual(list(self.server.events.values())[-1]['payload']['state'], 'completed')
+        self.assertEqual((self.state.stat().st_mode & 0o777), 0o700)
+        self.assertEqual(((self.state / 'state.sqlite3').stat().st_mode & 0o777), 0o600)
+
+    def test_oversized_event_is_preserved_as_utf8_chunks(self):
+        self.run_offline(env=dict(self.env, FIXTURE_LONG='1'))
+        self.call('sync')
+        fragments = [event['payload'] for event in self.server.events.values() if 'json_fragment' in event['payload']]
+        self.assertGreater(len(fragments), 1)
+        reconstructed = json.loads(''.join(row['json_fragment'] for row in sorted(fragments, key=lambda row: row['part'])))
+        self.assertEqual(reconstructed['event']['item']['text'], 'Result [redacted]' + 'Я' * 18000)
+        self.assertTrue(all(len(json.dumps(event['payload'], ensure_ascii=False).encode()) <= 16384 for event in self.server.events.values()))
+
+    def test_refresh_rotation_and_uncertain_outcome(self):
+        self.run_offline()
+        with self.database() as db:
+            db.execute("UPDATE config SET value='expired' WHERE key='access'")
+        self.call('sync')
+        self.assertEqual(self.server.refresh_calls, 1)
+        self.run_offline()
+        with self.database() as db:
+            db.execute("UPDATE config SET value='expired-again' WHERE key='access'")
+        self.server.drop_refresh = True
+        self.call('sync', expected=1)
+        self.call('sync', expected=1)
+        self.assertEqual(self.server.refresh_calls, 2)
+        self.call('login', '--server', f'http://127.0.0.1:{self.server.server_port}', '--email', 'test@example.com', stdin='password\n')
+        self.call('sync')
+        self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 0)
+
+    def test_revocation_keeps_pending_events(self):
+        self.run_offline()
+        self.server.revoked = True
+        self.call('sync', expected=1)
+        self.assertGreater(json.loads(self.call('status').stdout)['pending_events'], 0)
+        self.assertEqual(self.server.events, {})
+
+    def test_registration_recovers_lost_token_response(self):
+        with self.database() as db:
+            db.execute("DELETE FROM config WHERE key IN ('device', 'device_token')")
+        self.server.devices.clear()
+        self.server.drop_registration = True
+        self.call('register', '--name', 'Linux fixture', '--codex', str(self.codex), expected=1)
+        old = set(self.server.devices)
+        self.call('register', '--name', 'Linux fixture', '--codex', str(self.codex))
+        self.assertEqual(len(self.server.devices), 1)
+        self.assertTrue(old.isdisjoint(self.server.devices))
+
+    def test_cancel_stops_child_and_keeps_captured_events(self):
+        process = subprocess.Popen([str(BINARY), 'run', '--state', str(self.state), '--codex', str(self.codex),
+                                    '--project', str(self.root), '--prompt-file', str(self.prompt),
+                                    '--title', 'Cancellation', '--offline'], env=dict(self.env, FIXTURE_SLOW='1'),
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with self.database() as db:
+                    count = db.execute('SELECT count(*) FROM events').fetchone()[0]
+                if count >= 3:
+                    break
+                time.sleep(.02)
+            process.send_signal(signal.SIGTERM)
+            _, error = process.communicate(timeout=6)
+            self.assertEqual(process.returncode, 130, error)
+            status = json.loads(self.call('status').stdout)
+            self.assertEqual(status['sessions'][0]['state'], 'cancelled')
+            self.call('sync')
+            self.assertEqual(list(self.server.events.values())[-1]['payload']['state'], 'cancelled')
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+    def test_cancel_while_provider_does_not_read_prompt(self):
+        self.prompt.write_text('x' * 60000)
+        record = self.root / 'started'
+        process = subprocess.Popen([str(BINARY), 'run', '--state', str(self.state), '--codex', str(self.codex),
+                                    '--project', str(self.root), '--prompt-file', str(self.prompt),
+                                    '--title', 'Blocked stdin', '--offline'],
+                                   env=dict(self.env, FIXTURE_NO_READ='1', FIXTURE_RECORD=str(record)),
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.monotonic() + 5
+            while not record.exists() and time.monotonic() < deadline:
+                time.sleep(.02)
+            self.assertTrue(record.exists())
+            process.send_signal(signal.SIGTERM)
+            _, error = process.communicate(timeout=6)
+            self.assertEqual(process.returncode, 130, error)
+            self.assertEqual(json.loads(self.call('status').stdout)['sessions'][0]['state'], 'cancelled')
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+    def test_version_gate_and_server_binding(self):
+        self.call('probe', '--codex', str(self.codex), expected=1, env=dict(self.env, FIXTURE_VERSION='codex-cli 0.1.0'))
+        capabilities = json.loads(self.call('probe', '--codex', str(self.codex)).stdout)
+        self.assertFalse(capabilities['resume'])
+        self.assertFalse(capabilities['interactive_input'])
+        self.call('login', '--server', 'http://example.com', '--email', 'other', stdin='secret\n', expected=1)
+        self.call('login', '--server', 'http://127.0.0.1:1', '--email', 'other', stdin='secret\n', expected=1)
+
+    def test_private_state_permissions_and_single_process_lock(self):
+        self.state.chmod(0o755)
+        self.call('status', expected=1)
+        self.state.chmod(0o700)
+        database = self.state / 'state.sqlite3'
+        database.chmod(0o644)
+        self.call('status', expected=1)
+        database.chmod(0o600)
+        process = subprocess.Popen([str(BINARY), 'watch', '--state', str(self.state)], env=self.env,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            time.sleep(.15)
+            self.call('status', expected=1)
+            process.send_signal(signal.SIGTERM)
+            _, error = process.communicate(timeout=4)
+            self.assertEqual(process.returncode, 0, error)
+            self.call('status')
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+    def test_crash_recovery_and_queue_limit(self):
+        self.run_offline()
+        with self.database() as db:
+            session = db.execute('SELECT id FROM sessions').fetchone()[0]
+            db.execute("UPDATE sessions SET state='running'")
+        self.assertEqual(json.loads(self.call('status').stdout)['sessions'][0]['state'], 'interrupted')
+        self.call('sync')
+        self.assertEqual(list(self.server.events.values())[-1]['payload']['state'], 'interrupted')
+        with self.database() as db:
+            db.executemany('INSERT INTO events(session,sequence,id,kind,payload) VALUES (?,?,?,?,?)',
+                           [(session, 100 + i, str(i), 'status', '{}') for i in range(10000)])
+        record = self.root / 'started'
+        self.run_offline(expected=1, env=dict(self.env, FIXTURE_RECORD=str(record)))
+        self.assertFalse(record.exists(), 'provider was launched with a full offline queue')
+        self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 10000)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

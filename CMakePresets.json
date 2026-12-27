@@ -19,14 +19,16 @@
     {
       "name": "release",
       "configurePreset": "release",
-      "jobs": 4
+      "jobs": 1
     }
   ],
   "testPresets": [
     {
       "name": "release",
       "configurePreset": "release",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
     }
   ]
 }

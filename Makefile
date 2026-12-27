@@ -1,4 +1,4 @@
-.PHONY: all configure build test test-dev
+.PHONY: all configure build test test-dev build-low-memory test-low-memory
 
 all: build
 
@@ -16,3 +16,9 @@ test-dev: build
 	PYTHONDONTWRITEBYTECODE=1 ATHENA_NATIVE_E2E=1 \
 		cmake-build-release/venv-userver-default-clickhouse-kafka-ydb/bin/python3 \
 		-m pytest -p no:cacheprovider -q tests/integration/test_dev_flow.py
+
+build-low-memory:
+	bash utils/run-limited.sh $(MAKE) build
+
+test-low-memory:
+	bash utils/run-limited.sh $(MAKE) test

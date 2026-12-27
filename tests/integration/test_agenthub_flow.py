@@ -254,6 +254,48 @@ def test_agenthub_flow(tmp_path):
         call('GET', '/auth/workspace', 200, {'Authorization': 'Bearer ' + refreshed['access_token']})
         call('POST', '/auth/logout', 204, json={'refresh_token': refreshed['refresh_token']})
         call('POST', '/auth/refresh', 401, json={'refresh_token': refreshed['refresh_token']})
+        # Exercise the real CLI against the same authenticated backend with a protocol fixture.
+        import sys
+        daemon = root / 'cmake-build-release/services/agentd/athena-agentd'
+        client_state = tmp_path / 'agentd-state'
+        fixture = tmp_path / 'codex-fixture'
+        fixture.write_text('#!' + sys.executable + '\n' +
+            'import json,sys\n'
+            'if "--version" in sys.argv:\n print("codex-cli 0.180.0"); raise SystemExit(0)\n'
+            'sys.stdin.read()\n'
+            'for event in [{"type":"thread.started","thread_id":"fixture"},'
+            '{"type":"item.completed","item":{"type":"agent_message","text":"CLI captured reply"}},'
+            '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}]: print(json.dumps(event),flush=True)\n')
+        fixture.chmod(0o700)
+        prompt = tmp_path / 'prompt.txt'
+        prompt.write_text('Capture a test session')
+
+        def agent(command, *arguments, expected=0, stdin=None):
+            result = subprocess.run([str(daemon), command, '--state', str(client_state), *arguments],
+                                    input=stdin, text=True, capture_output=True, timeout=20)
+            assert result.returncode == expected, (command, result.stderr)
+            return result.stdout
+
+        agent('login', '--server', base, '--email', bob['user']['email'], stdin='agenthub test password\n')
+        agent('register', '--name', 'Native CLI', '--codex', str(fixture))
+        agent('run', '--offline', '--project', str(tmp_path), '--prompt-file', str(prompt),
+              '--title', 'CLI integration', '--codex', str(fixture))
+        state = json.loads(agent('status'))
+        cli_session = state['sessions'][0]['id']
+        assert state['pending_events'] > 0
+        stop('agenthub')
+        agent('sync', expected=1)
+        assert json.loads(agent('status'))['pending_events'] == state['pending_events']
+        start('agenthub')
+        agent('sync')
+        assert json.loads(agent('status'))['pending_events'] == 0
+        cli_path = f'/api/v1/sessions/{cli_session}/events'
+        cli_history = call('GET', cli_path, 200, other).json()
+        assert any('CLI captured reply' in json.dumps(row['payload']) for row in cli_history['items'])
+        assert cli_history['items'][-1]['payload']['state'] == 'completed'
+        agent('sync')
+        assert call('GET', cli_path, 200, other).json() == cli_history
+        call('GET', cli_path, 404, owner)
         # Raw device credentials and event payloads must not be present in service logs.
         for log in tmp_path.glob('*.log'):
             text = log.read_text()

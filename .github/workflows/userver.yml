@@ -21,7 +21,7 @@ jobs:
             curl -fsSL --retry 3 "$upstream/scripts/docs/en/deps/ubuntu-24.04/$feature" >> "$dependency_dir/packages"
           done
           sudo apt-get update
-          xargs sudo apt-get install -y --no-install-recommends gcc-13 g++-13 python3.12-venv python3-pytest python3-jsonschema python3-yaml nodejs < "$dependency_dir/packages"
+          xargs sudo apt-get install -y --no-install-recommends gcc-13 g++-13 python3.12-venv python3-pytest python3-jsonschema python3-yaml nodejs libsqlite3-dev < "$dependency_dir/packages"
           curl -fsSL --retry 3 "$upstream/scripts/ydb/install-ydb-cpp-sdk-debs.sh" -o "$dependency_dir/ydb-sdk.sh"
           sudo bash "$dependency_dir/ydb-sdk.sh"
       - name: Check gateway auth and event contracts
