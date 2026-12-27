@@ -33,6 +33,9 @@ class Server(ThreadingHTTPServer):
         self.refresh_calls = 0
         self.revoked = False
         self.requests = []
+        self.unavailable = False
+        self.drop_sequence = None
+        self.event_attempts = []
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -79,6 +82,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {'access_token': server.access, 'refresh_token': server.refresh, 'user': {'id': 'owner'}})
         if self.headers.get('Authorization') != 'Bearer ' + server.access:
             return self.send(401, {})
+        if server.unavailable:
+            return self.send(503, {})
         if self.path == '/api/v1/devices':
             device = body['id']
             if device in server.devices:
@@ -100,6 +105,7 @@ class Handler(BaseHTTPRequestHandler):
             server.sessions[body['id']] = body
             return self.send(200 if existing else 201, {'id': body['id']})
         if self.path.endswith('/events'):
+            server.event_attempts.append(body)
             session = self.path.split('/')[-2]
             if self.headers.get('X-Device-Token') != server.devices.get(server.sessions[session]['device_id']):
                 return self.send(403, {})
@@ -112,8 +118,9 @@ class Handler(BaseHTTPRequestHandler):
                 if body['sequence'] != last + 1:
                     return self.send(409, {})
                 server.events[key] = body
-            if server.drop_event:
+            if server.drop_event or body['sequence'] == server.drop_sequence:
                 server.drop_event = False
+                server.drop_sequence = None
                 return self.drop()
             return self.send(200 if existing else 201, {'id': body['id'], 'sequence': body['sequence']})
         self.send(404, {})
@@ -139,6 +146,10 @@ prompt = sys.stdin.read()
 def emit(value):
     print(json.dumps(value, ensure_ascii=False), flush=True)
 emit({'type':'thread.started','thread_id':'fixture-thread'})
+if os.getenv('FIXTURE_RELEASE'):
+    from pathlib import Path
+    while not Path(os.environ['FIXTURE_RELEASE']).exists():
+        time.sleep(.02)
 if os.getenv('FIXTURE_SLOW'):
     time.sleep(60)
 emit({'type':'item.completed','item':{'type':'reasoning','text':'PRIVATE_REASONING_MARKER'}})
@@ -171,6 +182,84 @@ emit({'type':'turn.completed','usage':{'input_tokens':10,'output_tokens':5}})
     def run_offline(self, **kwargs):
         return self.call('run', '--codex', str(self.codex), '--project', str(self.root),
                          '--prompt-file', str(self.prompt), '--title', 'Fixture session', '--offline', **kwargs)
+
+    @contextlib.contextmanager
+    def held_run(self, offline=False):
+        release = self.root / 'release'
+        command = [str(BINARY), 'run', '--state', str(self.state), '--codex', str(self.codex),
+                   '--project', str(self.root), '--prompt-file', str(self.prompt), '--title', 'Reconnect']
+        if offline:
+            command.append('--offline')
+        process = subprocess.Popen(command, env=dict(self.env, FIXTURE_RELEASE=str(release)),
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            yield process, release
+        finally:
+            if process.poll() is None:
+                process.send_signal(signal.SIGTERM)
+                process.communicate(timeout=7)
+
+    def wait_for(self, condition, process):
+        deadline = time.monotonic() + 7
+        while time.monotonic() < deadline:
+            if condition():
+                return
+            self.assertIsNone(process.poll(), 'daemon stopped before the expected delivery')
+            time.sleep(.02)
+        self.fail('daemon did not deliver queued events while Codex was idle')
+
+    def test_online_run_reconnects_while_provider_is_idle(self):
+        self.server.unavailable = True
+        with self.held_run() as (process, release):
+            self.wait_for(lambda: '/api/v1/sessions' in self.server.requests, process)
+            self.server.unavailable = False
+            self.wait_for(lambda: len(self.server.events) >= 3, process)
+            self.assertFalse(release.exists(), 'provider must still be waiting')
+            release.touch()
+            _, error = process.communicate(timeout=7)
+            self.assertEqual(process.returncode, 0, error)
+        self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 0)
+        self.assertEqual(list(self.server.events.values())[-1]['payload']['state'], 'completed')
+
+    def test_online_run_retries_lost_ack_during_capture_without_duplicates(self):
+        self.server.drop_sequence = 3
+        with self.held_run() as (process, release):
+            self.wait_for(lambda: len(self.server.event_attempts) >= 4, process)
+            self.assertEqual(len(self.server.events), 3)
+            self.assertEqual(self.server.event_attempts[2], self.server.event_attempts[3])
+            release.touch()
+            _, error = process.communicate(timeout=7)
+            self.assertEqual(process.returncode, 0, error)
+        self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 0)
+        sequences = [sequence for _, sequence in self.server.events]
+        self.assertEqual(sequences, list(range(1, len(sequences) + 1)))
+        self.assertEqual(list(self.server.events.values())[-1]['payload']['state'], 'completed')
+
+    def test_online_run_stops_on_revocation_after_transient_failure(self):
+        self.server.drop_sequence = 3
+        with self.held_run() as (process, _):
+            self.wait_for(lambda: len(self.server.events) >= 3, process)
+            self.server.revoked = True
+            _, error = process.communicate(timeout=7)
+            self.assertEqual(process.returncode, 1, error)
+            self.assertIn('HTTP 403', error)
+        status = json.loads(self.call('status').stdout)
+        self.assertGreater(status['pending_events'], 0)
+        self.assertEqual(status['sessions'][0]['state'], 'failed')
+
+    def test_explicit_offline_run_never_reconnects(self):
+        requests = list(self.server.requests)
+        with self.held_run(offline=True) as (process, release):
+            time.sleep(1.3)
+            self.assertIsNone(process.poll())
+            self.assertEqual(self.server.requests, requests)
+            release.touch()
+            _, error = process.communicate(timeout=7)
+            self.assertEqual(process.returncode, 0, error)
+        self.assertEqual(self.server.requests, requests)
+        self.assertGreater(json.loads(self.call('status').stdout)['pending_events'], 0)
+        self.call('sync')
+        self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 0)
 
     @contextlib.contextmanager
     def database(self):

@@ -270,7 +270,8 @@ class Client {
 };
 
 int Process(const std::vector<std::string>& arguments, const std::string& input,
-            const std::function<void(const std::string&)>& line) {
+            const std::function<void(const std::string&)>& line,
+            const std::function<void()>& tick = {}) {
   int out[2], in[2];
   if (pipe2(out, O_CLOEXEC)) {
     throw Failure("cannot create Codex output pipe");
@@ -341,6 +342,9 @@ int Process(const std::vector<std::string>& arguments, const std::string& input,
       if (stopped) {
         throw Failure("Codex cancelled");
       }
+      if (tick) {
+        tick();
+      }
       pollfd writable{in[1], POLLOUT, 0};
       if (poll(&writable, 1, 100) <= 0) {
         continue;
@@ -361,6 +365,9 @@ int Process(const std::vector<std::string>& arguments, const std::string& input,
     while (true) {
       if (stopped) {
         throw Failure("Codex cancelled");
+      }
+      if (tick) {
+        tick();
       }
       pollfd descriptor{out[0], POLLIN, 0};
       if (poll(&descriptor, 1, 100) < 0) {
@@ -414,6 +421,9 @@ int Process(const std::vector<std::string>& arguments, const std::string& input,
       }
       if (stopped) {
         throw Failure("Codex cancelled");
+      }
+      if (tick) {
+        tick();
       }
       poll(nullptr, 0, 100);
     }
@@ -744,18 +754,24 @@ int Main(int argc, char** argv) {
   title = redactor.Apply(Builder(title).ExtractValue()).As<std::string>();
   const auto session = store.Create(title);
   std::cout << "Session " << session << std::endl;
-  bool online = !options.contains("--offline");
+  const bool online = !options.contains("--offline");
+  using Clock = std::chrono::steady_clock;
+  Clock::time_point next_retry{};
+  int retry_delay = 1;
   auto flush = [&] {
-    if (!online) {
+    if (!online || Clock::now() < next_retry) {
       return;
     }
     try {
       Sync(store, client);
+      next_retry = {};
+      retry_delay = 1;
     } catch (const Failure& failure) {
       if (!failure.retry) {
         throw;
       }
-      online = false;
+      next_retry = Clock::now() + std::chrono::seconds(retry_delay);
+      retry_delay = std::min(retry_delay * 2, 30);
     }
   };
   bool failed_turn = false, completed_turn = false, finished = false;
@@ -769,7 +785,8 @@ int Main(int argc, char** argv) {
     const auto code = Process(
         {codex, "exec", "--json", "--color", "never", "--sandbox", "read-only",
          "--no-subagents", "--cd", project, "-"},
-        prompt, [&](const std::string& line) {
+        prompt,
+        [&](const std::string& line) {
           Json event;
           try {
             event = Parse(line);
@@ -808,6 +825,11 @@ int Main(int argc, char** argv) {
           payload["event"] = event;
           Queue(store, redactor, session, kind, payload.ExtractValue());
           flush();
+        },
+        [&] {
+          if (next_retry != Clock::time_point{}) {
+            flush();
+          }
         });
     const bool success = code == 0 && completed_turn && !failed_turn;
     store.Finish(session, success ? "completed" : "failed");
