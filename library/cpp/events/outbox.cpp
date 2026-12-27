@@ -153,7 +153,7 @@ void Outbox::PublishBatch() {
     envelope["event_id"] = event.event_id.GetUnderlying();
     envelope["event_type"] = definition.type;
     envelope["event_version"] = 1;
-    envelope["occurred_at"] = userver::utils::datetime::Timestring(event.occurred_at);
+    envelope["occurred_at"] = userver::utils::datetime::UtcTimestring(event.occurred_at, userver::utils::datetime::kRfc3339Format);
     envelope["aggregate_type"] = definition.aggregate;
     envelope["aggregate_id"] = event.aggregate_id.GetUnderlying();
     envelope["payload"][std::string(definition.payload_field)] = event.aggregate_id.GetUnderlying();

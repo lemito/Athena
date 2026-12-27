@@ -19,6 +19,17 @@ namespace link_shortener {
 using userver::ydb::Query;
 using userver::ydb::Utf8;
 
+namespace {
+std::chrono::system_clock::time_point ParseEventTime(const std::string& value) {
+  try {
+    return userver::utils::datetime::UtcStringtime(
+        value, userver::utils::datetime::kRfc3339Format);
+  } catch (const userver::utils::datetime::DateParseError&) {
+    return userver::utils::datetime::Stringtime(value);
+  }
+}
+}  // namespace
+
 Click ParseClick(const userver::kafka::Message& message) {
   const auto json = userver::formats::json::FromString(message.GetPayload());
   if (!json.IsObject() || json.GetSize() != 7 ||
@@ -30,7 +41,7 @@ Click ParseClick(const userver::kafka::Message& message) {
   Click click{
       json["event_id"].As<std::string>(),
       json["aggregate_id"].As<std::string>(),
-      userver::utils::datetime::Stringtime(json["occurred_at"].As<std::string>()),
+      ParseEventTime(json["occurred_at"].As<std::string>()),
   };
   const auto payload = json["payload"];
   if (click.event_id.empty() || click.event_id.size() > 128 ||

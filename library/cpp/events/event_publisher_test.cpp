@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <regex>
 #include <string>
+#include <userver/utils/datetime.hpp>
 
 #include "event_publisher.hpp"
 
@@ -37,3 +39,15 @@ TEST(EventPublisher, PreservesEventFields) {
 }
 
 }  // namespace
+
+TEST(EventPublisher, TimestampFormatsRemainReadable) {
+  namespace datetime = userver::utils::datetime;
+  const auto time = std::chrono::system_clock::now();
+  const auto current = datetime::UtcTimestring(time, datetime::kRfc3339Format);
+  EXPECT_TRUE(std::regex_match(
+      current,
+      std::regex(
+          R"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2}))")));
+  EXPECT_NO_THROW(datetime::UtcStringtime(current, datetime::kRfc3339Format));
+  EXPECT_NO_THROW(datetime::Stringtime(datetime::Timestring(time)));
+}
