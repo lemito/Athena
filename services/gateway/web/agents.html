@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'">
+  <title>AgentHub — Athena</title>
+  <link rel="stylesheet" href="/assets/agents.css">
+  <script src="/assets/agents.js" defer></script>
+</head>
+<body>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="Задачи">
+      <a class="brand" href="/" aria-label="AgentHub"><span class="brand-mark" aria-hidden="true">a</span><span>Athena <strong>AgentHub</strong></span><span class="local-badge">local</span></a>
+      <button class="new-task" id="new-task" type="button"><span aria-hidden="true">＋</span> Новая задача <kbd>N</kbd></button>
+      <label class="search"><span class="sr-only">Поиск задач</span><input id="task-search" type="search" placeholder="Найти задачу…" autocomplete="off"></label>
+      <div class="list-label"><span>Задачи</span><span id="task-count">0</span></div>
+      <nav id="task-list" aria-label="История задач"></nav>
+      <p id="list-empty" class="list-empty">Здесь появятся ваши задачи.</p>
+      <footer class="sidebar-footer"><span class="connection-dot" id="connection-dot"></span><div><strong id="connection-label">Подключение…</strong><small>На этой машине</small></div><button id="refresh" class="icon-button" title="Обновить" aria-label="Обновить" type="button">↻</button></footer>
+    </aside>
+
+    <main class="main-panel">
+      <header class="toolbar"><div class="breadcrumb"><span>Рабочее пространство</span><span aria-hidden="true">/</span><strong id="task-heading">Новая задача</strong></div><span id="task-state" class="state-chip">Codex</span></header>
+      <div id="notice" class="notice" role="status" hidden></div>
+      <section id="access-panel" class="access-panel" hidden>
+        <span class="empty-mark" aria-hidden="true">a</span><h1>Подключитесь к консоли</h1>
+        <p>Откройте ссылку, которую AgentHub напечатал в терминале. Она даёт доступ к агенту на этой машине.</p>
+        <p class="muted">Запуск консоли:</p><pre>python3 utils/agenthub_web.py --project-root /path/to/project</pre>
+        <button id="retry-access" class="secondary" type="button">Проверить подключение</button>
+      </section>
+      <section id="welcome" class="welcome">
+        <div class="welcome-icon" aria-hidden="true">⌘</div><p class="welcome-kicker">Ваш проект. Ваш агент.</p>
+        <h1>Над чем поработаем?</h1>
+        <p>Запустите Codex в своём проекте.<br>Следите за работой и остановите задачу в любой момент.</p>
+        <div class="suggestions"><button type="button" data-prompt="Изучи структуру проекта и объясни, как связаны основные модули.">Разобраться в проекте <span aria-hidden="true">↗</span></button><button type="button" data-prompt="Проверь текущие изменения. Найди ошибки и предложи конкретные исправления, не меняя файлы.">Проверить изменения <span aria-hidden="true">↗</span></button></div>
+      </section>
+      <section id="conversation" class="conversation" aria-label="История выполнения" hidden>
+        <div class="conversation-heading"><span id="history-caption">История задачи</span><button id="export-task" class="text-button" type="button">Экспорт JSON</button></div>
+        <ol id="events" aria-label="События задачи"></ol>
+        <p id="event-empty" class="event-empty">Ожидаем первые события от Codex…</p>
+        <button id="more-events" class="secondary" type="button" hidden>Загрузить следующие события</button>
+        <div id="task-error" class="task-error" role="alert" hidden></div>
+      </section>
+
+      <section class="composer-area" id="composer-area">
+        <form id="task-form">
+          <div class="composer-top"><label for="task-title">Название</label><input id="task-title" maxlength="200" placeholder="Например, ревью авторизации" autocomplete="off"></div>
+          <label for="prompt" class="sr-only">Задание для Codex</label>
+          <textarea id="prompt" required maxlength="65536" placeholder="Опишите задачу для Codex…" rows="4"></textarea>
+          <div class="composer-bottom"><span class="provider-pill"><span class="provider-icon" aria-hidden="true">✳</span> Codex</span><span class="sandbox-label">Только чтение</span><button class="start-button" id="start-task" type="submit">Запустить <span aria-hidden="true">↑</span></button></div>
+        </form>
+        <p class="composer-hint">Используется ваш вход в Codex. Файлы проекта остаются без изменений. <span>Ctrl + Enter — запустить</span></p>
+      </section>
+      <div id="running-bar" class="running-bar" hidden><div><span class="running-dot"></span><span id="running-label">Codex выполняет задачу</span></div><button id="stop-task" class="stop-button" type="button"><span aria-hidden="true">■</span> Остановить</button></div>
+    </main>
+
+    <aside class="inspector" aria-label="Параметры выполнения">
+      <header><h2>Выполнение</h2><span class="inspector-symbol" aria-hidden="true">◫</span></header>
+      <section class="inspector-section"><h3>Проект</h3><label class="sr-only" for="project">Каталог проекта</label><input id="project" placeholder="/path/to/project" autocomplete="off"><p class="help-text">Каталог на машине, где запущена консоль.</p><details><summary>Разрешённые каталоги</summary><ul id="project-roots"></ul></details></section>
+      <section class="inspector-section"><h3>Агент</h3><div class="agent-identity"><span class="agent-avatar" aria-hidden="true">✳</span><div><strong>Codex CLI</strong><small>Ваш локальный клиент</small></div></div><dl><div><dt>Режим</dt><dd>Только чтение</dd></div><div><dt>Изменение файлов</dt><dd>Отключено</dd></div><div><dt>Продолжение диалога</dt><dd>Новый запуск</dd></div></dl></section>
+      <section class="inspector-section" id="task-details" hidden><h3>О задаче</h3><dl><div><dt>Состояние</dt><dd id="detail-state"></dd></div><div><dt>Создана</dt><dd id="detail-created"></dd></div><div><dt>События</dt><dd id="detail-events">0</dd></div></dl><label class="detail-label" for="session-id">Сессия</label><input id="session-id" readonly aria-label="Идентификатор сессии"></section>
+      <div class="inspector-note"><span aria-hidden="true">◇</span><p>Одна активная задача на устройство. История сохраняется локально после перезапуска консоли.</p></div>
+    </aside>
+  </div>
+</body>
+</html>

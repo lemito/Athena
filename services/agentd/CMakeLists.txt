@@ -13,3 +13,7 @@ endif()
 install(TARGETS athena-agentd RUNTIME DESTINATION bin COMPONENT agentd)
 add_test(NAME agentd_local_flow
     COMMAND ${USERVER_PYTHON_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_agentd.py $<TARGET_FILE:athena-agentd>)
+add_test(NAME agentd_web_control
+    COMMAND ${USERVER_PYTHON_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_web_control.py)
+add_test(NAME agentd_web_browser
+    COMMAND ${USERVER_PYTHON_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_web_browser.py)

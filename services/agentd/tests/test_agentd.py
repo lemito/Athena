@@ -1,6 +1,7 @@
 """Local CLI acceptance with an HTTP protocol fixture and a deterministic Codex process."""
 import json
 import contextlib
+import importlib.util
 import os
 from pathlib import Path
 import signal
@@ -14,6 +15,7 @@ import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.request import Request, urlopen
 
 BINARY = Path(sys.argv.pop(1)).resolve()
 
@@ -521,6 +523,51 @@ emit({'type':'turn.completed','usage':{'input_tokens':10,'output_tokens':5}})
         self.run_offline(expected=1, env=dict(self.env, FIXTURE_RECORD=str(record)))
         self.assertFalse(record.exists(), 'provider was launched with a full offline queue')
         self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 10000)
+
+    def test_web_console_launches_and_stops_real_daemon(self):
+        path = Path(__file__).resolve().parents[3] / 'utils/agenthub_web.py'
+        spec = importlib.util.spec_from_file_location('agenthub_web', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        server = module.ControlServer(self.state, BINARY, [self.root], port=0,
+                                      codex=str(self.codex), environment=self.env)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        def request(path, body=None):
+            data = json.dumps(body).encode() if body is not None else None
+            with urlopen(Request(server.origin + '/api/local/' + path, data=data, headers={
+                'Authorization': 'Bearer ' + server.token, 'Origin': server.origin,
+                'Content-Type': 'application/json'}), timeout=4) as reply:
+                return json.load(reply)
+        def wait(task_id, condition):
+            deadline = time.monotonic() + 7
+            while time.monotonic() < deadline:
+                task = next(row for row in request('tasks')['items'] if row['id'] == task_id)
+                if condition(task):
+                    return task
+                time.sleep(.02)
+            self.fail('web task did not reach expected state')
+        try:
+            task = request('tasks', {'prompt': 'Inspect this fixture', 'project': str(self.root)})
+            wait(task['id'], lambda row: row['state'] == 'completed')
+            history = request(f"tasks/{task['id']}/events")['items']
+            self.assertEqual(history[1]['payload']['text'], 'Inspect this fixture')
+            self.assertTrue(any(event['kind'] == 'usage' for event in history))
+            self.assertNotIn('PRIVATE_REASONING_MARKER', json.dumps(history))
+            self.assertNotIn(self.env['FIXTURE_API_KEY'], json.dumps(history))
+            self.call('sync')
+            self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 0)
+            self.assertEqual(request(f"tasks/{task['id']}/events")['items'], history)
+            server.tasks.environment = dict(self.env, FIXTURE_SLOW='1')
+            task = request('tasks', {'prompt': 'Wait for cancellation', 'project': str(self.root)})
+            wait(task['id'], lambda row: bool(row['session']))
+            request(f"tasks/{task['id']}/stop", {})
+            wait(task['id'], lambda row: row['state'] == 'cancelled')
+            self.assertEqual(json.loads(self.call('status').stdout)['sessions'][-1]['state'], 'cancelled')
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
 
 
 if __name__ == '__main__':

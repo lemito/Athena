@@ -1,4 +1,4 @@
-.PHONY: all configure build test test-dev build-low-memory test-low-memory
+.PHONY: all configure build test test-dev build-low-memory test-low-memory agenthub-web
 
 all: build
 
@@ -22,3 +22,6 @@ build-low-memory:
 
 test-low-memory:
 	bash utils/run-limited.sh $(MAKE) test
+
+agenthub-web:
+	python3 utils/agenthub_web.py --project-root "$(CURDIR)"
