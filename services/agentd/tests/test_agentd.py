@@ -6,6 +6,7 @@ from pathlib import Path
 import signal
 import socket
 import sqlite3
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -31,9 +32,17 @@ class Server(ThreadingHTTPServer):
         self.drop_registration = False
         self.refresh_calls = 0
         self.revoked = False
+        self.requests = []
 
 
 class Handler(BaseHTTPRequestHandler):
+    def handle(self):
+        try:
+            super().handle()
+        except (ConnectionResetError, BrokenPipeError):
+            # Clients intentionally abort failed TLS handshakes.
+            pass
+
     def log_message(self, *args):
         pass
 
@@ -56,6 +65,7 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         body = json.loads(self.rfile.read(length) or b'{}')
         server = self.server
+        server.requests.append(self.path)
         if self.path == '/auth/login':
             return self.send(200, {'access_token': server.access, 'refresh_token': server.refresh, 'user': {'id': 'owner'}})
         if self.path == '/auth/refresh':
@@ -289,6 +299,101 @@ emit({'type':'turn.completed','usage':{'input_tokens':10,'output_tokens':5}})
         self.assertFalse(capabilities['interactive_input'])
         self.call('login', '--server', 'http://example.com', '--email', 'other', stdin='secret\n', expected=1)
         self.call('login', '--server', 'http://127.0.0.1:1', '--email', 'other', stdin='secret\n', expected=1)
+
+    @contextlib.contextmanager
+    def https_server(self):
+        ca = self.root / 'ca.pem'
+        ca_key = self.root / 'ca.key'
+        certificate = self.root / 'localhost.pem'
+        key = self.root / 'localhost.key'
+        csr = self.root / 'localhost.csr'
+        extensions = self.root / 'localhost.ext'
+        extensions.write_text('basicConstraints=critical,CA:FALSE\n'
+                              'keyUsage=critical,digitalSignature,keyEncipherment\n'
+                              'extendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost\n')
+        commands = [
+            ['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+             '-keyout', str(ca_key), '-out', str(ca), '-days', '1',
+             '-subj', '/CN=Athena test CA', '-addext', 'basicConstraints=critical,CA:TRUE',
+             '-addext', 'keyUsage=critical,keyCertSign,cRLSign'],
+            ['openssl', 'req', '-new', '-newkey', 'rsa:2048', '-nodes',
+             '-keyout', str(key), '-out', str(csr), '-subj', '/CN=localhost'],
+            ['openssl', 'x509', '-req', '-in', str(csr), '-CA', str(ca),
+             '-CAkey', str(ca_key), '-CAcreateserial', '-out', str(certificate),
+             '-days', '1', '-extfile', str(extensions)],
+        ]
+        for command in commands:
+            subprocess.run(command, check=True, capture_output=True, timeout=10)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certificate, key)
+        server = Server()
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server, ca
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
+
+    def test_https_custom_ca_survives_restart_and_refresh(self):
+        with self.https_server() as (server, certificate):
+            self.state = self.root / 'https-state'
+            origin = f'https://localhost:{server.server_port}'
+            self.call('login', '--server', origin, '--email', 'test@example.com',
+                      '--ca-file', str(certificate), stdin='password\n')
+            self.call('register', '--name', 'TLS fixture', '--codex', str(self.codex))
+            self.run_offline()
+            server.access += '-expired'
+            self.call('sync')
+            self.assertEqual(server.refresh_calls, 1)
+            self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 0)
+            self.assertEqual(list(server.events.values())[-1]['payload']['state'], 'completed')
+
+    def test_https_rejects_untrusted_certificate_before_sending_password(self):
+        with self.https_server() as (server, _):
+            self.state = self.root / 'untrusted-state'
+            result = self.call('login', '--server', f'https://localhost:{server.server_port}',
+                               '--email', 'test@example.com', stdin='password\n', expected=1)
+            self.assertIn('TLS certificate verification failed', result.stderr)
+            self.assertEqual(server.requests, [])
+
+    def test_https_custom_ca_does_not_bypass_hostname_check(self):
+        with self.https_server() as (server, certificate):
+            self.state = self.root / 'wrong-host-state'
+            result = self.call('login', '--server', f'https://127.0.0.1:{server.server_port}',
+                               '--email', 'test@example.com', '--ca-file', str(certificate),
+                               stdin='password\n', expected=1)
+            self.assertIn('TLS certificate verification failed', result.stderr)
+            self.assertEqual(server.requests, [])
+
+    def test_https_ca_failure_preserves_queue_and_login_settings(self):
+        with self.https_server() as (server, certificate):
+            self.state = self.root / 'recoverable-tls-state'
+            origin = f'https://localhost:{server.server_port}'
+            self.call('login', '--server', origin, '--email', 'test@example.com',
+                      '--ca-file', str(certificate), stdin='password\n')
+            self.call('register', '--name', 'TLS fixture', '--codex', str(self.codex))
+            self.run_offline()
+            pending = json.loads(self.call('status').stdout)['pending_events']
+            bad_ca = self.root / 'invalid-ca.pem'
+            bad_ca.write_text('not a certificate')
+            self.call('login', '--server', origin, '--email', 'test@example.com',
+                      '--ca-file', str(bad_ca), stdin='password\n', expected=1)
+            self.call('sync')
+            self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 0)
+            self.run_offline()
+            saved = certificate.read_bytes()
+            certificate.write_text('not a certificate')
+            received = list(server.requests)
+            result = self.call('watch', expected=1)
+            self.assertIn('TLS certificate verification failed', result.stderr)
+            self.assertEqual(server.requests, received)
+            self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], pending)
+            certificate.write_bytes(saved)
+            self.call('sync')
+            self.assertEqual(json.loads(self.call('status').stdout)['pending_events'], 0)
 
     def test_private_state_permissions_and_single_process_lock(self):
         self.state.chmod(0o755)

@@ -22,7 +22,8 @@ class Store {
   Store& operator=(const Store&) = delete;
   std::string Get(const std::string& key);
   void Set(const std::string& key, const std::string& value);
-  void Credentials(const Json& response);
+  void Credentials(const Json& response, const std::string& server = {},
+                   const std::string& ca_file = {});
   void Device(const std::string& id, const std::string& token);
   std::string Create(const std::string& title);
   void Queue(const std::string& session, const std::string& kind,

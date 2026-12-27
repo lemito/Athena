@@ -173,7 +173,8 @@ std::string Server(std::string value) {
 }
 class Client {
  public:
-  explicit Client(Store& store) : store_(store) {}
+  Client(Store& store, std::string ca_file)
+      : store_(store), ca_file_(std::move(ca_file)) {}
   Response Raw(const std::string& server, const std::string& method,
                const std::string& path, const std::string& body,
                const std::string& access = {}, const std::string& device = {}) {
@@ -202,6 +203,11 @@ class Client {
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
     curl_easy_setopt(curl, CURLOPT_NOPROXY, "localhost,127.0.0.1,::1");
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+    if (!ca_file_.empty()) {
+      curl_easy_setopt(curl, CURLOPT_CAINFO, ca_file_.c_str());
+    }
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, Receive);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response.body);
     if (method == "POST") {
@@ -213,6 +219,12 @@ class Client {
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response.status);
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
+    if (result == CURLE_PEER_FAILED_VERIFICATION ||
+        result == CURLE_SSL_CACERT_BADFILE) {
+      throw Failure(
+          "TLS certificate verification failed; check server name and "
+          "CA file; local state preserved");
+    }
     if (result != CURLE_OK) {
       throw Failure("connection failed; local state preserved", true);
     }
@@ -254,6 +266,7 @@ class Client {
 
  private:
   Store& store_;
+  std::string ca_file_;
 };
 
 int Process(const std::vector<std::string>& arguments, const std::string& input,
@@ -533,7 +546,8 @@ int Main(int argc, char** argv) {
   if (argc < 2 || std::string(argv[1]) == "--help") {
     std::cout << "athena-agentd <login|register|probe|run|sync|watch|status> "
                  "[--state DIR]\n"
-                 "login --server URL --email EMAIL (password from stdin)\n"
+                 "login --server URL --email EMAIL [--ca-file PEM] "
+                 "(password from stdin)\n"
                  "register --name NAME [--codex PATH]\n"
                  "run --project DIR --prompt-file FILE --title TITLE "
                  "[--offline] [--codex PATH]\n"
@@ -548,7 +562,8 @@ int Main(int argc, char** argv) {
       options[key] = "true";
     } else if ((key == "--state" || key == "--server" || key == "--email" ||
                 key == "--name" || key == "--codex" || key == "--project" ||
-                key == "--prompt-file" || key == "--title") &&
+                key == "--prompt-file" || key == "--title" ||
+                key == "--ca-file") &&
                index + 1 < argc) {
       options[key] = argv[++index];
     } else {
@@ -562,6 +577,9 @@ int Main(int argc, char** argv) {
     return options[key];
   };
   const auto codex = options.contains("--codex") ? options["--codex"] : "codex";
+  if (options.contains("--ca-file") && command != "login") {
+    throw Failure("--ca-file is supported only with login");
+  }
   if (command == "probe") {
     std::cout << Encode(Capabilities(Probe(codex))) << '\n';
     return 0;
@@ -584,7 +602,17 @@ int Main(int argc, char** argv) {
   }
   directory = std::filesystem::absolute(directory).lexically_normal().string();
   Store store(directory);
-  Client client(store);
+  auto ca_file = store.Get("ca_file");
+  if (options.contains("--ca-file")) {
+    if (!Server(required("--server")).starts_with("https://")) {
+      throw Failure("--ca-file requires an HTTPS server");
+    }
+    ca_file = std::filesystem::canonical(required("--ca-file")).string();
+    if (!std::filesystem::is_regular_file(ca_file)) {
+      throw Failure("CA file must be a regular PEM file");
+    }
+  }
+  Client client(store, ca_file);
   Redactor redactor;
   if (command == "login") {
     const auto server = Server(required("--server"));
@@ -607,8 +635,7 @@ int Main(int argc, char** argv) {
     if (reply.status != 200) {
       throw Failure("login failed");
     }
-    store.Credentials(Parse(reply.body));
-    store.Set("server", server);
+    store.Credentials(Parse(reply.body), server, ca_file);
     std::cout << "Login saved in private local state\n";
     return 0;
   }

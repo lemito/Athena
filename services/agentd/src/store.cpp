@@ -144,7 +144,8 @@ void Store::Set(const std::string& key, const std::string& value) {
   query.Bind(2, value);
   query.Next();
 }
-void Store::Credentials(const Json& response) {
+void Store::Credentials(const Json& response, const std::string& server,
+                        const std::string& ca_file) {
   const auto access = response["access_token"].As<std::string>();
   const auto refresh = response["refresh_token"].As<std::string>();
   const auto user = response["user"]["id"].As<std::string>();
@@ -158,6 +159,10 @@ void Store::Credentials(const Json& response) {
     Set("access", access);
     Set("refresh", refresh);
     Set("refresh_pending", "");
+    if (!server.empty()) {
+      Set("server", server);
+      Set("ca_file", ca_file);
+    }
     Exec("COMMIT");
   } catch (...) {
     Exec("ROLLBACK");
