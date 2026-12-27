@@ -43,7 +43,7 @@ def main():
     database = '/' + os.getenv('YDB_DATABASE', '/local').strip('/')
     endpoint = os.environ['YDB_ENDPOINT']
     with ydb.Driver(endpoint=endpoint, database=database) as driver:
-        driver.wait(timeout=60, fail_fast=True)
+        driver.wait(timeout=60)
         for attempt in range(30):
             try:
                 session = driver.table_client.session().create()

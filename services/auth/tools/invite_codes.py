@@ -102,10 +102,18 @@ def list_invites(session):
         return result_sets[0].rows if result_sets else []
 
 
+def _expired(value):
+    if isinstance(value, (int, float)):
+        value = datetime.datetime.fromtimestamp(value / 1_000_000, datetime.timezone.utc)
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=datetime.timezone.utc)
+    return value <= _utc_now()
+
+
 def _print_list(rows):
     for row in rows:
         code_hash = bytes(row['code_hash']).decode() if isinstance(row['code_hash'], bytes) else row['code_hash']
-        status = 'revoked' if row['revoked'] else ('used' if row['used_at'] is not None else 'active')
+        status = 'revoked' if row['revoked'] else ('used' if row['used_at'] is not None else ('expired' if _expired(row['expires_at']) else 'active'))
         print(f'{code_hash[:16]}... {status}')
 
 
@@ -127,7 +135,7 @@ def main(argv=None):
     endpoint = os.environ['YDB_ENDPOINT']
     database = '/' + os.environ.get('YDB_DATABASE', '/local').strip('/')
     with ydb.Driver(endpoint=endpoint, database=database) as driver:
-        driver.wait(timeout=60, fail_fast=True)
+        driver.wait(timeout=60)
         session = driver.table_client.session().create()
         try:
             if args.command == 'issue':
