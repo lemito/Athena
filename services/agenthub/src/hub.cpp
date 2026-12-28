@@ -17,6 +17,7 @@
 #include <userver/utils/text.hpp>
 #include <userver/yaml_config/merge_schemas.hpp>
 #include <userver/ydb/component.hpp>
+#include "job_queries.hpp"
 
 namespace agenthub {
 namespace {
@@ -67,6 +68,13 @@ int64_t Now() {
              std::chrono::system_clock::now().time_since_epoch())
       .count();
 }
+void CheckToken(userver::ydb::Row& row, const std::string& token_hash) {
+  const auto stored = Get(row, "token_hash");
+  Require(
+      stored.size() == token_hash.size() &&
+          CRYPTO_memcmp(stored.data(), token_hash.data(), stored.size()) == 0,
+      403, "invalid_device_token");
+}
 void Device(Tx& tx, const std::string& workspace, const std::string& id,
             const std::string& token_hash) {
   auto result =
@@ -79,12 +87,67 @@ void Device(Tx& tx, const std::string& workspace, const std::string& id,
   auto row = cursor.GetFirstRow();
   Require(!row.Get<std::optional<bool>>("revoked").value_or(true), 403,
           "device_revoked");
-  const auto stored = Get(row, "token_hash");
-  Require(
-      stored.size() == token_hash.size() &&
-          CRYPTO_memcmp(stored.data(), token_hash.data(), stored.size()) == 0,
-      403, "invalid_device_token");
+  CheckToken(row, token_hash);
 }
+jobs::Job UpdateJob(userver::ydb::TableClient& table,
+                    const std::string& workspace, const std::string& id,
+                    userver::utils::function_ref<
+                        jobs::Status(Tx&, std::optional<jobs::Job>&, int64_t)>
+                        change) {
+  Id(id);
+  std::optional<jobs::Job> job;
+  table.RetryTx(
+      "agenthub_job",
+      {.tx_mode = userver::ydb::TransactionMode::kSerializableRW, .retries = 3},
+      [&](Tx& tx) {
+        // Retries must not reuse a lease or a result from an aborted
+        // transaction.
+        job.reset();
+        auto result =
+            tx.Execute(Query(std::string(jobs::kKeyTypes) + jobs::kLoad), "$w",
+                       Utf8{workspace}, "$id", Utf8{id});
+        auto cursor = result.GetCursor(0);
+        if (!cursor.empty()) {
+          auto row = cursor.GetFirstRow();
+          job = jobs::Job{
+              Get(row, "input_data"),
+              row.Get<std::optional<bool>>("external_action").value(),
+              jobs::ParseState(Get(row, "job_state")),
+              row.Get<std::optional<int64_t>>("attempt").value(),
+              Get(row, "device_id"),
+              row.Get<std::optional<int64_t>>("lease_until_us").value(),
+              Get(row, "result_data")};
+        }
+        // Lease decisions use the database clock across service replicas.
+        auto clock =
+            tx.Execute(Query("SELECT CurrentUtcTimestamp() AS db_time"));
+        const auto time =
+            clock.GetCursor(0).GetFirstRow().Get<userver::ydb::Timestamp>(
+                "db_time");
+        const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
+                             time.time_since_epoch())
+                             .count();
+        const auto status = change(tx, job, now);
+        Require(status != jobs::Status::kMissing, 404, "job_not_found");
+        Require(status != jobs::Status::kConflict, 409, "job_conflict");
+        Require(status != jobs::Status::kInvalid);
+        if (status == jobs::Status::kChanged) {
+          Require(userver::utils::text::IsUtf8(job->input) &&
+                  userver::utils::text::IsUtf8(job->result));
+          tx.Execute(Query(std::string(jobs::kKeyTypes) + jobs::kValueTypes +
+                           jobs::kStore),
+                     "$w", Utf8{workspace}, "$id", Utf8{id}, "$input",
+                     Utf8{job->input}, "$external", job->external_action,
+                     "$state", Utf8{std::string(jobs::StateName(job->state))},
+                     "$attempt", job->attempt, "$device", Utf8{job->device},
+                     "$until", job->lease_until_us, "$result",
+                     Utf8{job->result});
+        }
+        return Action::kCommit;
+      });
+  return std::move(job.value());
+}
+
 }  // namespace
 
 Hub::Hub(const userver::components::ComponentConfig& config,
@@ -157,6 +220,51 @@ std::string Hub::Workspace(std::string_view authorization) const {
     throw Error(503, "workspace_unavailable");
   }
   return workspace;
+}
+
+jobs::Job Hub::OwnerJob(std::string_view authorization,
+                        const std::string& request_id,
+                        const jobs::OwnerCommand& command) const {
+  return UpdateJob(*table_, Workspace(authorization), request_id,
+                   [&](Tx&, std::optional<jobs::Job>& job, int64_t now) {
+                     return jobs::Apply(job, command, now);
+                   });
+}
+
+jobs::Job Hub::DeviceJob(std::string_view authorization,
+                         const std::string& request_id,
+                         const std::string& device, const std::string& token,
+                         const std::string& session,
+                         const jobs::DeviceCommand& command) const {
+  const auto workspace = Workspace(authorization);
+  Id(device);
+  Require(token.size() == 64, 403, "invalid_device_token");
+  Id(session);
+  const auto hash = Hash(token);
+  const bool claim = std::holds_alternative<jobs::Claim>(command);
+  return UpdateJob(
+      *table_, workspace, request_id,
+      [&](Tx& tx, std::optional<jobs::Job>& job, int64_t now) {
+        auto access = tx.Execute(
+            Query(std::string(jobs::kKeyTypes) + jobs::kRunTypes +
+                  "DECLARE $claim AS Bool; " + jobs::kRunAccess),
+            "$w", Utf8{workspace}, "$id", Utf8{request_id}, "$session",
+            Utf8{session}, "$device", Utf8{device}, "$attempt",
+            job ? job->attempt : int64_t{0}, "$claim", claim);
+        auto cursor = access.GetCursor(0);
+        Require(!cursor.empty(), 403, "run_access_denied");
+        auto row = cursor.GetFirstRow();
+        CheckToken(row, hash);
+        const auto status = jobs::Apply(job, command, device, now);
+        if (claim && status == jobs::Status::kChanged) {
+          tx.Execute(Query(std::string(jobs::kKeyTypes) + jobs::kRunTypes +
+                           "DECLARE $now AS Int64; " + jobs::kBindRun),
+                     "$w", Utf8{workspace}, "$id", Utf8{request_id}, "$session",
+                     Utf8{session}, "$device", Utf8{device}, "$attempt",
+                     job->attempt, "$now", now);
+        }
+        return status;
+      });
 }
 
 athena::openapi::Result Hub::List(std::string_view authorization, bool devices,

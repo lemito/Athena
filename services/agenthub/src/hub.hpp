@@ -8,6 +8,7 @@
 #include <userver/components/component_base.hpp>
 #include <userver/utils/function_ref.hpp>
 #include <userver/ydb/table.hpp>
+#include "jobs.hpp"
 
 namespace agenthub {
 class Hub final : public userver::components::ComponentBase {
@@ -33,6 +34,15 @@ class Hub final : public userver::components::ComponentBase {
                                       const std::string& session,
                                       const std::string& token,
                                       const handlers::agenthub::Event&) const;
+
+  // Internal H3 operations. No remote dispatch until the I3 access checks.
+  jobs::Job OwnerJob(std::string_view authorization,
+                     const std::string& request_id,
+                     const jobs::OwnerCommand& command) const;
+  jobs::Job DeviceJob(std::string_view authorization,
+                      const std::string& request_id, const std::string& device,
+                      const std::string& token, const std::string& session,
+                      const jobs::DeviceCommand& command) const;
 
  private:
   std::string Workspace(std::string_view authorization) const;
