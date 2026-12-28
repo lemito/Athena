@@ -104,6 +104,29 @@ if prompt == 'WAIT':
         self.assertEqual(config['project_roots'], [str(self.project)])
         self.assertNotIn(self.server.token, json.dumps(config))
 
+    def test_diagnostics_only_expose_operational_fields(self):
+        task = self.start('PRIVATE_TASK')
+        finished = self.wait_task(task['id'], {'completed'})
+        endpoint = f"/api/local/tasks/{task['id']}/diagnostics"
+        self.assertEqual(self.request(endpoint, authenticated=False)[0], 401)
+        self.assertEqual(self.request(endpoint, origin='https://example.org')[0], 403)
+        self.assertEqual(self.request(endpoint.replace(task['id'], 'f'*32))[0], 404)
+        status, report = self.request(endpoint)
+        self.assertEqual(status, 200)
+        self.assertEqual(report['task_id'], task['id'])
+        self.assertEqual(report['session_id'], finished['session'])
+        self.assertEqual(report['event_count'], 2)
+        self.assertEqual(report['attempt'], 1)
+        self.assertGreaterEqual(report['queue_ms'], 0)
+        self.assertGreaterEqual(report['runtime_ms'], 0)
+        self.assertIsNone(report['delivery'])
+        self.assertEqual(report['console']['failure_rate'], 0)
+        for value in ('PRIVATE_TASK', 'Test task', 'unsafe()', str(self.root), self.server.token):
+            self.assertNotIn(value, json.dumps(report))
+        self.close_server()
+        self.open_server()
+        self.assertEqual(self.request(endpoint)[1], report)
+
     def test_start_history_and_restart(self):
         task = self.start()
         self.assertEqual(self.wait_task(task['id'], {'completed'})['state'], 'completed')
@@ -161,7 +184,9 @@ if prompt == 'WAIT':
             urlopen(request, timeout=4)
         with error.exception:
             self.assertEqual(error.exception.code, 401)
-        request.add_header('Host', 'unrelated.example')
+        # urlopen may retain the original Host in unredirected_hdrs on Python 3.12.
+        request = Request(self.origin + '/api/local/config', headers={
+            'Host': 'unrelated.example', 'Authorization': 'Bearer ' + self.server.token})
         with self.assertRaises(HTTPError) as error:
             urlopen(request, timeout=4)
         with error.exception:
@@ -243,6 +268,41 @@ if prompt == 'WAIT':
         self.assertEqual(config.read_text(), original)
         self.assertEqual(self.request('/api/local/catalog?project=' + str(self.root))[0], 400)
 
+    def test_configuration_is_private_and_survives_catalog_changes(self):
+        config = self.codex_home / 'config.toml'
+        config.write_text('[mcp_servers.fixture]\ncommand="PRIVATE_COMMAND"\n')
+        skill = self.project / '.agents/skills/check'
+        skill.mkdir(parents=True)
+        (skill / 'SKILL.md').write_text('---\nname: check\ndescription: PRIVATE_DESCRIPTION\n---\nPRIVATE_BODY')
+        (self.project / 'AGENTS.md').write_text('PRIVATE_INSTRUCTIONS')
+        _, profile = self.request('/api/local/profiles', {'name': 'Restricted', 'disabled_mcp': ['fixture']})
+        body = {'id': 'a' * 32, 'prompt': '$check PRIVATE_PROMPT $unknown', 'project': str(self.project),
+                'profile_id': profile['id'], 'profile_version': profile['version']}
+        status, task = self.request('/api/local/tasks', body)
+        self.assertEqual(status, 201)
+        self.wait_task(task['id'], {'completed'})
+        endpoint = '/api/local/tasks/' + task['id'] + '/configuration'
+        self.assertEqual(self.request(endpoint, authenticated=False)[0], 401)
+        self.assertEqual(self.request(endpoint.replace(task['id'], 'b' * 32))[0], 404)
+        snapshot = self.request(endpoint)[1]['snapshot']
+        self.assertEqual(snapshot['config_sources'], [{'scope': 'user', 'path': str(config)}])
+        self.assertEqual(snapshot['instructions'][0]['scope'], 'project')
+        self.assertEqual([row['name'] for row in snapshot['skills']], ['check'])
+        self.assertTrue(snapshot['mcp'][0]['blocked_by_profile'])
+        self.assertFalse(snapshot['adapter']['subagents'])
+        self.assertNotIn('PRIVATE_', json.dumps(snapshot))
+        config.unlink()
+        (skill / 'SKILL.md').unlink()
+        self.close_server()
+        self.open_server()
+        self.assertEqual(self.request('/api/local/tasks', body)[1]['id'], task['id'])
+        self.assertEqual(self.request(endpoint)[1]['snapshot'], snapshot)
+        next_task = self.start()
+        self.wait_task(next_task['id'], {'completed'})
+        current = self.request('/api/local/tasks/' + next_task['id'] + '/configuration')[1]['snapshot']
+        self.assertEqual(current['mcp'], [])
+        self.assertEqual(current['skills'], [])
+
     def test_profile_rejects_unsupported_permissions_and_missing_mcp(self):
         self.assertEqual(self.request('/api/local/tasks', {'prompt': 'Hi', 'project': str(self.project), 'profile_version': 1})[0], 400)
         for fields in ({'sandbox': 'danger-full-access'}, {'model': '--trust'}, {'disabled_mcp': ['quoted.server']}, {'subagents': True}):
@@ -256,12 +316,20 @@ if prompt == 'WAIT':
         self.wait_task(task['id'], {'completed'})
         self.close_server()
         with sqlite3.connect(self.state / 'web/tasks.sqlite3') as database:
+            database.execute('ALTER TABLE tasks DROP COLUMN started_at')
+            database.execute("UPDATE events SET id='PRIVATE_INVALID_ID' WHERE sequence=1")
             database.execute('ALTER TABLE tasks DROP COLUMN run_profile')
             database.execute('DROP TABLE profiles')
+            database.execute('DROP TABLE task_configuration')
         self.open_server()
         legacy = self.request('/api/local/tasks')[1]['items'][0]
         self.assertEqual(legacy['run_profile'], {})
+        self.assertIsNone(self.request('/api/local/tasks/' + legacy['id'] + '/configuration')[1]['snapshot'])
         self.assertEqual(legacy['id'], task['id'])
+        report = self.request('/api/local/tasks/' + legacy['id'] + '/diagnostics')[1]
+        self.assertIsNone(report['queue_ms'])
+        self.assertIsNone(report['runtime_ms'])
+        self.assertIsNone(report['recent_events'][0]['id'])
         repeated = self.request('/api/local/tasks', {'id': task['id'], 'prompt': 'Hello', 'title': 'Test task', 'project': str(self.project)})
         self.assertEqual(repeated[0], 201)
         self.assertEqual(repeated[1]['run_profile'], {})

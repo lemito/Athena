@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from agenthub_profiles import DEFAULT_PROFILE, inventory, settings
+from agenthub_profiles import DEFAULT_PROFILE, configuration_snapshot, inventory, settings
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'services/gateway/web'
@@ -82,6 +82,8 @@ class Tasks:
                 id TEXT PRIMARY KEY, title TEXT NOT NULL, project TEXT NOT NULL,
                 state TEXT NOT NULL, session TEXT, created_at REAL NOT NULL,
                 finished_at REAL, error TEXT NOT NULL DEFAULT '');
+            CREATE TABLE IF NOT EXISTS task_configuration(
+                task TEXT PRIMARY KEY REFERENCES tasks(id), snapshot TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS events(
                 task TEXT NOT NULL, sequence INTEGER NOT NULL, id TEXT NOT NULL,
                 kind TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(task,sequence));
@@ -91,7 +93,10 @@ class Tasks:
             UPDATE tasks SET state='interrupted', error='Console stopped unexpectedly. Start a new task.'
                 WHERE state IN ('starting','running','stopping');
         ''')
-        if 'run_profile' not in {row[1] for row in self.db.execute('PRAGMA table_info(tasks)')}:
+        columns = {row[1] for row in self.db.execute('PRAGMA table_info(tasks)')}
+        if 'started_at' not in columns:
+            self.db.execute('ALTER TABLE tasks ADD COLUMN started_at REAL')
+        if 'run_profile' not in columns:
             self.db.execute("ALTER TABLE tasks ADD COLUMN run_profile TEXT NOT NULL DEFAULT '{}'")
         with self.db:
             self.db.execute('INSERT OR IGNORE INTO profiles VALUES (?,?,?,?,?)', (DEFAULT_PROFILE, 'Codex', '', '[]', 1))
@@ -202,12 +207,13 @@ class Tasks:
             profile = next((row for row in self.profiles() if row['id'] == body.get('profile_id', DEFAULT_PROFILE)), None)
             if profile is None or ('profile_id' in body and profile['version'] != body['profile_version']):
                 raise Rejected(409, 'Profile changed or was not found. Reload before starting.')
+            catalog = self.catalog(project)
             if profile['disabled_mcp']:
-                catalog = self.catalog(project)
                 known = {row['name'] for row in catalog['mcp'] if row['controllable']}
                 if catalog['warnings'] or not set(profile['disabled_mcp']).issubset(known):
                     raise Rejected(409, 'MCP configuration changed. Review this profile before starting.')
             run_profile = {**profile, 'provider': 'codex', 'sandbox': 'read-only', 'subagents': False}
+            configuration = configuration_snapshot(catalog, prompt, profile)
             path = self.directory / (task_id + '.prompt')
             with os.fdopen(private_file(path), 'w') as file:
                 file.write(prompt)
@@ -215,6 +221,8 @@ class Tasks:
                 with self.db:
                     self.db.execute('INSERT INTO tasks(id,title,project,state,created_at,run_profile) VALUES (?,?,?,?,?,?)',
                                     (task_id, title.strip(), str(project), 'starting', time.time(), json.dumps(run_profile)))
+                    self.db.execute('INSERT INTO task_configuration(task,snapshot) VALUES (?,?)',
+                                    (task_id, json.dumps(configuration)))
                     self.db.execute('INSERT INTO requests VALUES (?,?)', (task_id, digest))
                 self.worker = threading.Thread(target=self.execute, args=(task_id, path), daemon=True)
                 self.worker.start()
@@ -225,8 +233,79 @@ class Tasks:
                 raise
             return self.task(task_id)
 
-    def snapshot(self, task_id):
-        task = self.task(task_id)
+    def configuration(self, task_id):
+        with self.guard:
+            self.task(task_id)
+            row = self.db.execute('SELECT snapshot FROM task_configuration WHERE task=?', (task_id,)).fetchone()
+            return {'snapshot': json.loads(row[0]) if row else None}
+
+    def diagnostics(self, task_id):
+        """Only explicitly selected operational fields may leave this endpoint."""
+        with self.guard:
+            self.snapshot(task_id)
+            task = self.task(task_id)
+            active, failed, completed = self.db.execute("""
+                SELECT count(*) FILTER (WHERE state IN ('running','stopping')),
+                       count(*) FILTER (WHERE state='failed'),
+                       count(*) FILTER (WHERE state='completed') FROM tasks
+            """).fetchone()
+            total = failed + completed
+            started, finished = task['started_at'], task['finished_at']
+
+            def identifier(value):
+                return value if isinstance(value, str) and re.fullmatch('[0-9a-f]{32}', value) else None
+
+            def elapsed(begin, end):
+                return round((end - begin) * 1000) if begin is not None and end is not None and end >= begin else None
+
+            count = self.db.execute('SELECT count(*) FROM events WHERE task=?', (task_id,)).fetchone()[0]
+            recent = self.db.execute(
+                'SELECT sequence,id FROM events WHERE task=? ORDER BY sequence DESC LIMIT 50', (task_id,)
+            ).fetchall()
+            usage = self.db.execute("""
+                SELECT json_extract(payload,'$.event.usage.input_tokens'),
+                       json_extract(payload,'$.event.usage.output_tokens')
+                FROM events WHERE task=? AND kind='usage' AND json_valid(payload)
+            """, (task_id,))
+            tokens = [(a, b) for a, b in usage if type(a) is int and type(b) is int and min(a, b) >= 0]
+            session = identifier(task['session'])
+            return {
+                'schema': 1, 'task_id': task_id, 'request_id': task_id,
+                'attempt': 1 if started is not None or session else None,
+                'session_id': session, 'state': task['state'],
+                'queue_ms': elapsed(task['created_at'], started),
+                'runtime_ms': elapsed(started, finished),
+                'event_count': count,
+                'recent_events': [{'sequence': row[0], 'id': identifier(row[1])} for row in reversed(recent)
+                                  if type(row[0]) is int and row[0] > 0],
+                'delivery': self.delivery(task_id, session, recent[0][0] if recent else 0),
+                'input_tokens': sum(a for a, _ in tokens) if tokens else None,
+                'output_tokens': sum(b for _, b in tokens) if tokens else None,
+                'console': {'active_workers': active, 'failed': failed, 'completed': completed,
+                            'failure_rate': failed / total if total else None},
+            }
+
+    def delivery(self, task_id, session, through):
+        if not session:
+            return None
+        uri = self.daemon_uri()
+        if not uri:
+            return None
+        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as source:
+            if not source.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='event_delivery'").fetchone():
+                return None
+            tracked, acked, maximum = source.execute("""
+                SELECT count(*), count(d.acked_ms),
+                       max(CASE WHEN d.acked_ms >= d.queued_ms THEN d.acked_ms - d.queued_ms END)
+                FROM event_delivery AS d JOIN archived_sessions AS a ON a.session=d.session
+                WHERE a.task=? AND d.session=? AND d.sequence<=?
+            """, (task_id, session, through)).fetchone()
+            if not tracked:
+                return None
+            return {'tracked': tracked, 'acknowledged': acked, 'pending': tracked - acked,
+                    'max_ack_ms': maximum}
+
+    def daemon_uri(self):
         path = self.state / 'state.sqlite3'
         if not path.exists():
             return
@@ -234,8 +313,15 @@ class Tasks:
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise Rejected(503, 'Daemon state must be a private regular file')
+        return path.as_uri() + '?mode=ro'
+
+    def snapshot(self, task_id):
+        task = self.task(task_id)
+        uri = self.daemon_uri()
+        if not uri:
+            return
         after = self.db.execute('SELECT coalesce(max(sequence),0) FROM events WHERE task=?', (task_id,)).fetchone()[0]
-        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=1)) as source:
+        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as source:
             durable = source.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='archived_sessions'").fetchone()
             session = source.execute('SELECT session FROM archived_sessions WHERE task=?', (task_id,)).fetchone() if durable else None
             if session and not task['session']:
@@ -267,7 +353,7 @@ class Tasks:
                 self.process = process
                 self.process_task = task_id
                 with self.db:
-                    self.db.execute("UPDATE tasks SET state='running' WHERE id=?", (task_id,))
+                    self.db.execute("UPDATE tasks SET state='running',started_at=? WHERE id=?", (time.time(), task_id))
             with process.stdout:
                 for line in process.stdout:
                     if re.fullmatch(r'Session [0-9a-f]{32}\n', line):
@@ -418,7 +504,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, self.server.tasks.delete_profile(profile_delete[1], body))
             if url.path == '/api/local/tasks':
                 return self.reply(201, self.server.tasks.start(body)) if post else self.reply(200, {'items': self.server.tasks.rows()})
-            match = re.fullmatch(r'/api/local/tasks/([0-9a-f]{32})/(stop|events)', url.path)
+            match = re.fullmatch(r'/api/local/tasks/([0-9a-f]{32})/(stop|events|configuration|diagnostics)', url.path)
+            if match and match[2] == 'diagnostics' and not post:
+                return self.reply(200, self.server.tasks.diagnostics(match[1]))
+            if match and match[2] == 'configuration' and not post:
+                return self.reply(200, self.server.tasks.configuration(match[1]))
             if match and match[2] == 'stop' and post:
                 return self.reply(200, self.server.tasks.stop(match[1]))
             if match and match[2] == 'events' and not post:

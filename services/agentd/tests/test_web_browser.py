@@ -61,6 +61,17 @@ class BrowserUI(unittest.TestCase):
         with self.page.expect_download() as download:
             self.page.get_by_role('button', name='Экспорт JSON').click()
         self.assertTrue(download.value.suggested_filename.startswith('athena-task-'))
+        self.page.locator('#task-diagnostics summary').click()
+        expect(self.page.locator('#diagnostics-list')).to_contain_text('Доставка · нет данных')
+        self.page.locator('#refresh-diagnostics').click()
+        with self.page.expect_download() as download:
+            self.page.locator('#export-diagnostics').click()
+        report = json.loads(download.value.path().read_text())
+        self.assertEqual(download.value.suggested_filename, f"athena-diagnostics-{report['task_id']}.json")
+        self.assertEqual(report['event_count'], 2)
+        self.assertIsNone(report['delivery'])
+        for private in ('Ревью архитектуры', 'Изучи архитектуру', 'unsafe()'):
+            self.assertNotIn(private, json.dumps(report, ensure_ascii=False))
         self.page.reload()
         expect(self.page.locator('.task-row')).to_have_count(1)
         self.page.locator('.task-row').click()
@@ -142,6 +153,9 @@ class BrowserUI(unittest.TestCase):
         self.page.locator('#start-task').click()
         expect(self.page.locator('#task-state')).to_have_text('Завершена')
         self.assertEqual(self.fixture.server.tasks.rows()[0]['project'], str(project))
+        self.page.click('#task-configuration summary')
+        expect(self.page.locator('#configuration-list')).to_contain_text('$local')
+        expect(self.page.locator('#configuration-list')).to_contain_text('Продолжение — нет')
 
     def test_profiles_skills_and_mcp_controls(self):
         skill = self.fixture.project / '.agents/skills/review'
@@ -153,6 +167,7 @@ class BrowserUI(unittest.TestCase):
         self.page.locator('[data-settings="agents"]').click()
         expect(self.page.locator('#agent-settings')).to_be_visible()
         self.page.locator('#new-profile').click()
+        expect(self.page.locator('#config-files')).to_contain_text(str(config))
         self.page.locator('#profile-name').fill('Ревью проекта')
         self.page.locator('#profile-model-input').fill('fixture-model')
         self.page.locator('#save-profile').click()
@@ -174,6 +189,9 @@ class BrowserUI(unittest.TestCase):
         self.page.locator('#prompt').fill('Review this fixture')
         self.page.locator('#start-task').click()
         expect(self.page.locator('#task-state')).to_have_text('Завершена')
+        self.page.click('#task-configuration summary')
+        expect(self.page.locator('#configuration-list')).to_contain_text('MCP fixture · заблокирован профилем')
+        self.assertNotIn('PRIVATE_BROWSER_FIXTURE_TOKEN', self.page.content())
         self.page.locator('[data-settings="agents"]').click()
         self.page.locator('#profile-model-input').fill('changed-model')
         self.page.locator('#save-profile').click()

@@ -1106,3 +1106,11 @@ input::placeholder,textarea::placeholder {
   .composer-profile { padding: 9px 12px; gap: 8px; }
   .composer-profile select { max-width: 160px; }
 }
+
+.task-configuration { margin: 0 0 18px; font-size: 12px; color: var(--muted); }
+.task-configuration summary { cursor: pointer; width: fit-content; }
+.task-configuration summary:hover { color: var(--text); }
+.task-configuration .source-list { max-height: 32vh; overflow-y: auto; }
+
+#diagnostics-list { overflow-wrap: anywhere; }
+#task-diagnostics button { margin: 6px 12px 0 0; }

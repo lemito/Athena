@@ -38,6 +38,18 @@
       </section>
       <section id="conversation" class="conversation" aria-label="История выполнения" hidden>
         <div class="conversation-heading"><span id="history-caption">История задачи</span><button id="export-task" class="text-button" type="button">Экспорт JSON</button></div>
+        <details id="task-configuration" class="task-configuration">
+          <summary>Настройки при запуске</summary>
+          <p class="settings-help">Снимок локальных файлов при создании задачи. Подключение MCP и применение инструкций зависят от Codex.</p>
+          <ul class="source-list" id="configuration-list"></ul>
+        </details>
+        <details id="task-diagnostics" class="task-configuration">
+          <summary>Диагностика</summary>
+          <p class="settings-help">Снимок без текста задания и ответов. Время до подтверждения включает работу без связи.</p>
+          <ul class="source-list" id="diagnostics-list" aria-live="polite"></ul>
+          <button id="refresh-diagnostics" class="text-button" type="button">Обновить данные</button>
+          <button id="export-diagnostics" class="text-button" type="button" disabled>Скачать отчёт</button>
+        </details>
         <ol id="events" aria-label="События задачи"></ol>
         <p id="event-empty" class="event-empty">Ожидаем первые события от Codex…</p>
         <button id="more-events" class="secondary" type="button" hidden>Загрузить следующие события</button>
@@ -75,6 +87,7 @@
         <p class="settings-help">Пустое поле модели сохраняет выбор Codex. Указанное имя применяется только к новым задачам этого профиля.</p>
         <button type="button" id="delete-profile" class="text-button delete-profile" disabled>Удалить профиль</button>
         <div class="capability-summary"><span class="agent-avatar" aria-hidden="true">✳</span><div><strong>Codex CLI 0.180.0</strong><p>Запуск и остановка доступны. Файловые команды — только чтение. Субагенты и интерактивные подтверждения пока отключены.</p></div></div>
+        <h3>Источники настроек</h3><ul id="config-files" class="source-list"></ul>
         <h3>Инструкции проекта</h3><p class="settings-help">Найденные файлы. Их применение определяется настройками и доверием Codex.</p><ul id="instruction-files" class="source-list"></ul>
       </section>
       <section id="settings-skills" hidden>

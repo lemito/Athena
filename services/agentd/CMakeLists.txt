@@ -19,3 +19,5 @@ add_test(NAME agentd_web_browser
     COMMAND ${USERVER_PYTHON_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_web_browser.py)
 add_test(NAME agentd_run_profiles
     COMMAND ${USERVER_PYTHON_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_agent_profiles.py)
+add_test(NAME agentd_codex_local
+    COMMAND ${USERVER_PYTHON_PATH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_codex_local.py)

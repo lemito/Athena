@@ -155,3 +155,21 @@ def inventory(project, roots, environment=None):
     return {'skills': sorted(skills, key=lambda row: row['name']), 'mcp': sorted(servers.values(), key=lambda row: row['name']),
             'instructions': instructions, 'config_sources': sources, 'warnings': warnings,
             'complete': False, 'note': 'Local files only; plugin inventory and live MCP tools are not queried.'}
+
+
+def configuration_snapshot(catalog, prompt, profile):
+    """Record local metadata at submission, without claiming that Codex loaded it."""
+    mentions = set(re.findall(r'(?<![\w$-])\$([A-Za-z0-9][A-Za-z0-9_-]{0,63})(?![\w-])', prompt))
+    blocked = set(profile['disabled_mcp'])
+    return {
+        'adapter': {'provider': 'codex', 'required_version': '0.180.0', 'transport': 'exec-jsonl',
+                    'start': True, 'cancel': True, 'resume': False, 'interactive_input': False,
+                    'sandbox': 'read-only', 'subagents': False},
+        'model_source': 'profile' if profile['model'] else 'codex',
+        'config_sources': catalog['config_sources'],
+        'instructions': catalog['instructions'],
+        'warnings': catalog['warnings'],
+        'skills': [{key: skill[key] for key in ('name', 'path', 'scope', 'invocable')}
+                   for skill in catalog['skills'] if skill['name'] in mentions],
+        'mcp': [{**server, 'blocked_by_profile': server['name'] in blocked} for server in catalog['mcp']],
+    }

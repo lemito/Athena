@@ -107,7 +107,105 @@ function details() {
   }
   controls();
 }
+function sourceLabel(scope) {
+  return ({user: 'Пользователь', project: 'Проект', system: 'Система', legacy: 'Codex Home'})[scope] || scope;
+}
+function sourceLine(list, text) {
+  const item = document.createElement('li');
+  item.textContent = text;
+  list.append(item);
+}
+el('task-configuration').addEventListener('toggle', async () => {
+  if (!selected || !el('task-configuration').open) return;
+  const version = selectionVersion, list = el('configuration-list');
+  list.replaceChildren();
+  sourceLine(list, 'Загрузка…');
+  try {
+    const {snapshot} = await api(`tasks/${selected}/configuration`);
+    if (version !== selectionVersion) return;
+    list.replaceChildren();
+    if (!snapshot) return sourceLine(list, 'Для этой задачи снимок не сохранён.');
+    const {adapter} = snapshot;
+    sourceLine(list, `Codex CLI ${adapter.required_version} · ${adapter.transport} · ${adapter.sandbox}`);
+    const capabilities = [['start', 'Запуск'], ['cancel', 'Остановка'], ['resume', 'Продолжение'],
+      ['interactive_input', 'Интерактивный ввод'], ['subagents', 'Субагенты']];
+    sourceLine(list, capabilities.map(([key, label]) => `${label} — ${adapter[key] ? 'да' : 'нет'}`).join(' · '));
+    sourceLine(list, snapshot.model_source === 'profile' ? 'Модель задана профилем Athena' : 'Модель выбирает Codex');
+    for (const file of [...snapshot.config_sources, ...snapshot.instructions]) {
+      sourceLine(list, `${sourceLabel(file.scope)} · ${file.path}`);
+    }
+    for (const skill of snapshot.skills) {
+      sourceLine(list, `$${skill.name} · ${skill.invocable ? 'упомянут в задании' : 'только просмотр'} · ${skill.path}`);
+    }
+    for (const server of snapshot.mcp) {
+      const state = server.blocked_by_profile ? 'заблокирован профилем' :
+        server.configured_enabled ? 'включён в файле' : 'отключён в файле';
+      sourceLine(list, `MCP ${server.name} · ${state} · ${server.transport} · ${server.source}`);
+    }
+    for (const warning of snapshot.warnings) sourceLine(list, `Не удалось прочитать ${warning.source}`);
+  } catch (error) {
+    if (version === selectionVersion) { list.replaceChildren(); sourceLine(list, error.message); }
+  }
+});
+function downloadJson(filename, data) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'}));
+  const link = document.createElement('a');
+  link.href = url; link.download = filename; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+let diagnostics = null;
+function resetDiagnostics() {
+  diagnostics = null;
+  el('task-diagnostics').open = false;
+  el('diagnostics-list').replaceChildren();
+  el('export-diagnostics').disabled = true;
+  el('refresh-diagnostics').disabled = false;
+}
+async function loadDiagnostics() {
+  const refresh = el('refresh-diagnostics');
+  if (!selected || refresh.disabled || !el('task-diagnostics').open) return;
+  const version = selectionVersion, list = el('diagnostics-list');
+  diagnostics = null;
+  refresh.disabled = el('export-diagnostics').disabled = true;
+  list.replaceChildren();
+  sourceLine(list, 'Загрузка…');
+  try {
+    const data = await api(`tasks/${selected}/diagnostics`);
+    if (version !== selectionVersion) return;
+    list.replaceChildren();
+    const missing = 'нет данных';
+    const ms = value => value == null ? missing : `${value} мс`;
+    const {delivery, console: stats} = data;
+    const rate = stats.failure_rate == null ? missing : `${(100 * stats.failure_rate).toFixed(1)}%`;
+    sourceLine(list, `ID задачи и запроса · ${data.task_id}`);
+    sourceLine(list, `Сессия · ${data.session_id || missing} · Попытка ${data.attempt ?? missing}`);
+    sourceLine(list, `В очереди · ${ms(data.queue_ms)} · Выполнение · ${ms(data.runtime_ms)}`);
+    sourceLine(list, `Событий · ${data.event_count}`);
+    sourceLine(list, delivery
+      ? `Подтверждено · ${delivery.acknowledged} · Ожидают · ${delivery.pending} · Максимальная задержка · ${ms(delivery.max_ack_ms)}`
+      : 'Доставка · нет данных');
+    sourceLine(list, `Входные токены · ${data.input_tokens ?? missing} · Выходные · ${data.output_tokens ?? missing}`);
+    sourceLine(list, `В консоли · активных исполнителей ${stats.active_workers} · доля ошибок ${rate}`);
+    diagnostics = data;
+    el('export-diagnostics').disabled = false;
+  } catch {
+    list.replaceChildren();
+    sourceLine(list, 'Не удалось загрузить отчёт. Обновите данные.');
+  } finally {
+    if (version === selectionVersion) refresh.disabled = false;
+  }
+}
+el('task-diagnostics').addEventListener('toggle', loadDiagnostics);
+el('refresh-diagnostics').addEventListener('click', loadDiagnostics);
+el('export-diagnostics').addEventListener('click', () => {
+  if (diagnostics) downloadJson(`athena-diagnostics-${selected}.json`, diagnostics);
+});
+
 async function selectTask(id) {
+  resetDiagnostics();
+  el('task-configuration').open = false;
+  el('configuration-list').replaceChildren();
   selected = id; ++selectionVersion; events = []; cursor = 0; fragments.clear();
   el('events').replaceChildren(); el('detail-events').textContent = '0';
   el('event-empty').hidden = false; el('conversation').hidden = false; el('welcome').hidden = true;
@@ -115,6 +213,7 @@ async function selectTask(id) {
   await loadEvents();
 }
 function newTask() {
+  resetDiagnostics();
   selected = ''; ++selectionVersion; events = []; cursor = 0; fragments.clear();
   el('conversation').hidden = true; el('welcome').hidden = !connected;
   el('project').value = el('project').dataset.default || '';
@@ -140,6 +239,11 @@ function renderEvent(event, target) {
   } else if (event.kind === 'tool_call' || event.kind === 'tool_result') {
     kind = 'tool'; label = item.type === 'command_execution' ? 'Команда' : 'Инструмент';
     text = item.command || item.name || item.type || '';
+    if (item.type === 'mcp_tool_call') {
+      const failed = item.error || item.status === 'failed' || item.result?.isError;
+      label = event.kind === 'tool_call' ? 'Вызов MCP' : failed ? 'Ошибка MCP' : 'Ответ MCP';
+      text = [item.server, item.tool].filter(Boolean).join(' · ') || 'MCP';
+    }
   } else if (event.kind === 'error') {
     label = 'Ошибка'; text = raw.error?.message || raw.message || payload.message || 'Codex сообщил об ошибке.';
   } else {
@@ -286,8 +390,7 @@ el('export-task').addEventListener('click', async () => {
   try {
     const history = []; let after = 0;
     while (history.length < 10000) { const page = await api(`tasks/${task.id}/events?after=${after}`); history.push(...page.items.map(safePayload)); if (page.items.length < 50) break; after = page.next_after; }
-    const url = URL.createObjectURL(new Blob([JSON.stringify({schema: 1, task, events: history}, null, 2)], {type: 'application/json'}));
-    const link = document.createElement('a'); link.href = url; link.download = `athena-task-${task.id}.json`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadJson(`athena-task-${task.id}.json`, {schema: 1, task, events: history});
   } catch (error) { notice(error.message); }
 });
 el('new-task').addEventListener('click', newTask);
@@ -379,6 +482,10 @@ function catalogRow(name, description, source) {
 }
 function renderCatalog() {
   el('skills-count').textContent = String(catalog.skills.length); el('mcp-count').textContent = String(catalog.mcp.length);
+  const files = el('config-files');
+  files.replaceChildren();
+  for (const file of catalog.config_sources || []) sourceLine(files, `${sourceLabel(file.scope)} · ${file.path}`);
+  if (!files.children.length && !catalogLoading) sourceLine(files, 'Файлы config.toml не найдены.');
   el('instruction-files').replaceChildren();
   for (const instruction of catalog.instructions) { const item = document.createElement('li'); item.textContent = instruction.path; el('instruction-files').append(item); }
   if (!catalog.instructions.length) { const item = document.createElement('li'); item.textContent = 'В разрешённых каталогах файлы инструкций не найдены.'; el('instruction-files').append(item); }
